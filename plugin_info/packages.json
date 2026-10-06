@@ -8,13 +8,13 @@
     "requests" : {"reinstall" : true}
   },
   "npm": {
-    "plugins/template/ressources/demond"  : {}
+    "plugins/enedissge/ressources/demond"  : {}
   },
   "composer": {
-       "plugins/template"  : {}
+       "plugins/enedissge"  : {}
   },
   "yarn": {
-    "plugins/template/ressources/demond"  : {}
+    "plugins/enedissge/ressources/demond"  : {}
   },
   "plugin": {
   },
