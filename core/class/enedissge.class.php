@@ -1,177 +1,184 @@
 <?php
-/* This file is part of Jeedom.
-*
-* Jeedom is free software: you can redistribute it and/or modify
-* it under the terms of the GNU General Public License as published by
-* the Free Software Foundation, either version 3 of the License, or
-* (at your option) any later version.
-*
-* Jeedom is distributed in the hope that it will be useful,
-* but WITHOUT ANY WARRANTY; without even the implied warranty of
-* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-* GNU General Public License for more details.
-*
-* You should have received a copy of the GNU General Public License
-* along with Jeedom. If not, see <http://www.gnu.org/licenses/>.
-*/
-
-/* * ***************************Includes********************************* */
-require_once __DIR__  . '/../../../../core/php/core.inc.php';
+require_once __DIR__ . '/../../../../core/php/core.inc.php';
 
 class enedissge extends eqLogic {
-  /*     * *************************Attributs****************************** */
 
-  /*
-  * Permet de définir les possibilités de personnalisation du widget (en cas d'utilisation de la fonction 'toHtml' par exemple)
-  * Tableau multidimensionnel - exemple: array('custom' => true, 'custom::layout' => false)
-  public static $_widgetPossibility = array();
-  */
+  /* ================= Appel proxy cloud ================= */
 
-  /*
-  * Permet de crypter/décrypter automatiquement des champs de configuration du plugin
-  * Exemple : "param1" & "param2" seront cryptés mais pas "param3"
-  public static $_encryptConfigKey = array('param1', 'param2');
-  */
-
-  /*     * ***********************Methode static*************************** */
-
-  /*
-  * Fonction exécutée automatiquement toutes les minutes par Jeedom
-  public static function cron() {}
-  */
-
-  /*
-  * Fonction exécutée automatiquement toutes les 5 minutes par Jeedom
-  public static function cron5() {}
-  */
-
-  /*
-  * Fonction exécutée automatiquement toutes les 10 minutes par Jeedom
-  public static function cron10() {}
-  */
-
-  /*
-  * Fonction exécutée automatiquement toutes les 15 minutes par Jeedom
-  public static function cron15() {}
-  */
-
-  /*
-  * Fonction exécutée automatiquement toutes les 30 minutes par Jeedom
-  public static function cron30() {}
-  */
-
-  /*
-  * Fonction exécutée automatiquement toutes les heures par Jeedom
-  public static function cronHourly() {}
-  */
-
-  /*
-  * Fonction exécutée automatiquement tous les jours par Jeedom
-  public static function cronDaily() {}
-  */
-  
-  /*
-  * Permet de déclencher une action avant modification d'une variable de configuration du plugin
-  * Exemple avec la variable "param3"
-  public static function preConfig_param3( $value ) {
-    // do some checks or modify on $value
-    return $value;
-  }
-  */
-
-  /*
-  * Permet de déclencher une action après modification d'une variable de configuration du plugin
-  * Exemple avec la variable "param3"
-  public static function postConfig_param3($value) {
-    // no return value
-  }
-  */
-
-  /*
-   * Permet d'indiquer des éléments supplémentaires à remonter dans les informations de configuration
-   * lors de la création semi-automatique d'un post sur le forum community
-   public static function getConfigForCommunity() {
-      // Cette function doit retourner des infos complémentataires sous la forme d'un
-      // string contenant les infos formatées en HTML.
-      return "les infos essentiel de mon plugin";
-   }
+  /**
+   * Appel générique du proxy /service/enedissge.
+   * $payload = corps SGE natif (noms officiels), SANS login/contratId (injectés par le proxy).
+   * Retour : ['code' => 'SGT200', 'message' => 'Succès', 'data' => [...]]
    */
+  public static function callSge($service, array $payload = [], $timeout = 60) {
+    $url = config::byKey('service::cloud::url') . '/service/enedissge';
+    $user = mb_strtolower(config::byKey('market::username'));
+    if ($user == '') throw new Exception(__('Compte market non configuré', __FILE__));
+    $auth = hash('sha512', $user . ':' . config::byKey('market::password'));
+    $body = json_encode(['service' => $service, 'payload' => $payload], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    log::add(__CLASS__, 'debug', '[' . $service . '] >> ' . $url . ' ' . $body);
 
-  /*     * *********************Méthodes d'instance************************* */
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+      CURLOPT_POST => true,
+      CURLOPT_POSTFIELDS => $body,
+      CURLOPT_RETURNTRANSFER => true,
+      CURLOPT_TIMEOUT => $timeout,
+      CURLINFO_HEADER_OUT => true,
+      CURLOPT_CONNECTTIMEOUT => 10,
+      CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Autorization: ' . $auth]
+    ]);
+    $response = curl_exec($ch);
+    $http = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $err = curl_error($ch);
+    curl_close($ch);
+    log::add(__CLASS__, 'debug', '[' . $service . '] << HTTP ' . $http . ' ' . $response);
 
-  // Fonction exécutée automatiquement avant la création de l'équipement
-  public function preInsert() {
+    if ($response === false) throw new Exception('cURL : ' . $err);
+    $result = json_decode($response, true);
+    if ($http >= 400 && !isset($result['state'])) throw new Exception('SGE [' . $service . '] : HTTP ' . $http . ' ' . $response);
+    if (!is_array($result)) {
+      throw new Exception(__('Réponse invalide du service SGE', __FILE__) . ' : ' . $response);
+    }
+    // nok à la racine (auth cloud) ou dans result (erreur proxy SGE)
+    $state = $result['state'] ?? ($result['result']['state'] ?? null);
+    if ($state == 'nok') {
+      $error = $result['error'] ?? ($result['result']['error'] ?? 'inconnue');
+      if (is_array($error)) {
+        $code = $error['detail']['erreur']['resultat']['attributes']['code'] ?? '';
+        $msg = $error['faultstring'] ?? json_encode($error, JSON_UNESCAPED_UNICODE);
+        $error = trim($code . ' - ' . $msg, ' -');
+      }
+      throw new Exception('SGE [' . $service . '] : ' . $error);
+    }
+    return $result['result'] ?? $result;
   }
 
-  // Fonction exécutée automatiquement après la création de l'équipement
-  public function postInsert() {
+  /* ================= ACCESDONNEES ================= */
+
+  /** RSA - RechercheServicesAccesDonnees */
+  public static function rechercherServicesAcces($pointId) {
+    return self::callSge('rsa', ['criteres' => ['pointId' => $pointId]]);
   }
 
-  // Fonction exécutée automatiquement avant la mise à jour de l'équipement
-  public function preUpdate() {
+  /** SAD - CommandeServicesAccesDonnees ($servicesSouscrits : structure WSDL) */
+  public static function commanderServicesAcces($pointId, $dateFin, array $declarationAccordClient, array $servicesSouscrits, $sens = 'SOUTIRAGE') {
+    return self::callSge('sad', ['demande' => [
+      'donneesGenerales' => [
+        'pointId' => $pointId,
+        'dateFin' => $dateFin,
+        'sens' => $sens,
+        'declarationAccordClient' => $declarationAccordClient
+      ],
+      'servicesSouscrits' => $servicesSouscrits
+    ]]);
   }
 
-  // Fonction exécutée automatiquement après la mise à jour de l'équipement
-  public function postUpdate() {
+  /** ASAD - CommandeArretServicesAccesDonnees */
+  public static function arreterServicesAcces($pointId, $serviceSouscritIds, $sens = 'SOUTIRAGE') {
+    return self::callSge('asad', ['demande' => [
+      'donneesGenerales' => ['pointId' => $pointId, 'sens' => $sens],
+      'servicesSouscrits' => ['serviceSouscritId' => array_values((array) $serviceSouscritIds)]
+    ]]);
   }
 
-  // Fonction exécutée automatiquement avant la sauvegarde (création ou mise à jour) de l'équipement
-  public function preSave() {
+  /** MOSAD - CommandeModificationOptionsServicesAccesDonnees */
+  public static function modifierOptionsServicesAcces($pointId, array $servicesSouscrits, $sens = 'SOUTIRAGE') {
+    return self::callSge('mosad', ['demande' => [
+      'donneesGenerales' => ['pointId' => $pointId, 'sens' => $sens],
+      'servicesSouscrits' => $servicesSouscrits
+    ]]);
   }
 
-  // Fonction exécutée automatiquement après la sauvegarde (création ou mise à jour) de l'équipement
-  public function postSave() {
+  /** RSAD - CommandeRenouvellementServicesAccesDonnees */
+  public static function renouvelerServicesAcces($pointId, $dateFin, array $declarationAccordClient, array $servicesSouscrits, $sens = 'SOUTIRAGE') {
+    return self::callSge('rsad', ['demande' => [
+      'donneesGenerales' => [
+        'pointId' => $pointId,
+        'sens' => $sens,
+        'declarationAccordClient' => $declarationAccordClient,
+        'dateFin' => $dateFin
+      ],
+      'servicesSouscrits' => $servicesSouscrits
+    ]]);
   }
 
-  // Fonction exécutée automatiquement avant la suppression de l'équipement
-  public function preRemove() {
+  /* ================= CONSULTATION ================= */
+
+  /** ADP - ConsultationDonneesTechniquesContractuelles */
+  public static function consulterDonneesTechniques($pointId, $autorisationClient = true) {
+    return self::callSge('technical', ['pointId' => $pointId, 'autorisationClient' => $autorisationClient]);
   }
 
-  // Fonction exécutée automatiquement après la suppression de l'équipement
-  public function postRemove() {
+  /** AHC - ConsultationMesures v1.1 */
+  public static function consulterMesures($pointId, $autorisationClient = true) {
+    return self::callSge('measures', ['pointId' => $pointId, 'autorisationClient' => $autorisationClient]);
   }
 
-  /*
-  * Permet de crypter/décrypter automatiquement des champs de configuration des équipements
-  * Exemple avec le champ "Mot de passe" (password)
-  public function decrypt() {
-    $this->setConfiguration('password', utils::decrypt($this->getConfiguration('password')));
+  /**
+   * CMD3 - ConsultationMesuresDetaillees v3.0
+   * $type : COURBE | ENERGIE | PMAX | INDEX ; $grandeur : PA | PRI | EA | PMA
+   */
+  public static function consulterMesuresDetaillees($pointId, $type, $grandeur, $dateDebut, $dateFin, $sens = 'SOUTIRAGE', $cadreAcces = 'ACCORD_CLIENT', $mesuresPas = null, $mesuresCorrigees = false) {
+    $demande = [
+      'pointId' => $pointId,
+      'mesuresTypeCode' => $type,
+      'grandeurPhysique' => $grandeur,
+      'dateDebut' => $dateDebut,
+      'dateFin' => $dateFin,
+      'mesuresCorrigees' => $mesuresCorrigees,
+      'sens' => $sens,
+      'cadreAcces' => $cadreAcces
+    ];
+    if ($mesuresPas !== null) $demande['mesuresPas'] = $mesuresPas; // P1D / P1M pour PMAX
+    return self::callSge('details3', ['demande' => $demande]);
   }
-  public function encrypt() {
-    $this->setConfiguration('password', utils::encrypt($this->getConfiguration('password')));
+
+  /** RP - RecherchePoint v2.0 ($criteres : structure WSDL) */
+  public static function rechercherPoint(array $criteres) {
+    return self::callSge('search', ['criteres' => $criteres]);
   }
-  */
 
-  /*
-  * Permet de modifier l'affichage du widget (également utilisable par les commandes)
-  public function toHtml($_version = 'dashboard') {}
-  */
+  /* ================= M023 ================= */
 
-  /*     * **********************Getteur Setteur*************************** */
+  /** MFI - $type : COURBES | INDEX | PMAX | ENERGIE */
+  public static function commanderHistoriqueMesuresFines(array $pointIds, $type, $dateDebut, $dateFin, $sens = 'SOUTIRAGE', $format = 'JSON', $mesuresCorrigees = false) {
+    return self::callSge('mfi', ['demande' => [
+      'format' => $format,
+      'pointIds' => ['pointId' => array_values($pointIds)],
+      'mesuresTypeCode' => $type,
+      'mesuresCorrigees' => $mesuresCorrigees,
+      'dateDebut' => $dateDebut,
+      'dateFin' => $dateFin,
+      'sens' => $sens,
+      'cadreAcces' => 'ACCORD_CLIENT'
+    ]]);
+  }
+
+  /** MFA */
+  public static function commanderHistoriqueMesuresFacturantes(array $pointIds, $dateDebut, $dateFin, $sens = 'SOUTIRAGE', $format = 'JSON') {
+    return self::callSge('mfa', ['demande' => [
+      'format' => $format,
+      'pointIds' => ['pointId' => array_values($pointIds)],
+      'dateDebut' => $dateDebut,
+      'dateFin' => $dateFin,
+      'sens' => $sens,
+      'cadreAcces' => 'ACCORD_CLIENT'
+    ]]);
+  }
+
+  /** ITC */
+  public static function commanderInformationsTechniques(array $pointIds, $sens = 'SOUTIRAGE', $format = 'JSON') {
+    return self::callSge('itc', ['demande' => [
+      'format' => $format,
+      'pointIds' => ['pointId' => array_values($pointIds)],
+      'sens' => $sens,
+      'cadreAcces' => 'ACCORD_CLIENT'
+    ]]);
+  }
 }
 
 class enedissgeCmd extends cmd {
-  /*     * *************************Attributs****************************** */
-
-  /*
-  public static $_widgetPossibility = array();
-  */
-
-  /*     * ***********************Methode static*************************** */
-
-
-  /*     * *********************Methode d'instance************************* */
-
-  /*
-  * Permet d'empêcher la suppression des commandes même si elles ne sont pas dans la nouvelle configuration de l'équipement envoyé en JS
-  public function dontRemoveCmd() {
-    return true;
+  public function execute($_options = []) {
   }
-  */
-
-  // Exécution d'une commande
-  public function execute($_options = array()) {
-  }
-
-  /*     * **********************Getteur Setteur*************************** */
 }
