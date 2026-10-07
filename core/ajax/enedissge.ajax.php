@@ -37,7 +37,8 @@ try {
       set_time_limit(0);
       $ids = json_decode(init('ids'), true);
       if (!is_array($ids) || empty($ids)) throw new Exception(__('Aucun PRM sélectionné', __FILE__));
-      ajax::success(enedissge::importHistory($ids, init('dateDebut')));
+      $types = json_decode(init('types', '["energie"]'), true);
+      ajax::success(enedissge::importHistory($ids, init('dateDebut'), is_array($types) ? $types : ['energie']));
     }
 
     if (init('action') == 'removeAllPrm') {

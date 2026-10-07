@@ -20,6 +20,7 @@ $defDate = date('Y-m-d', strtotime('-1 year'));
   #div_importHistory .hist-name { flex:1; font-weight:bold; }
   #div_importHistory .hist-prm { font-weight:normal; font-size:.85em; opacity:.7; margin-left:6px; }
   #div_importHistory .hist-help { font-size:.85em; opacity:.7; margin-top:8px; }
+  #div_importHistory .historyResult .label { margin-left:4px; }
 </style>
 
 <div id="div_importHistory">
@@ -27,14 +28,19 @@ $defDate = date('Y-m-d', strtotime('-1 year'));
     <label style="margin:0;">{{Depuis le}}</label>
     <input type="date" class="form-control input-sm" id="in_historyStart"
       value="<?php echo $defDate; ?>" min="<?php echo $minDate; ?>" max="<?php echo $maxDate; ?>">
-    <?php if ($eqLogicId == '') { ?>
-    <label class="checkbox-inline" style="margin:0;"><input type="checkbox" id="cb_historyAll" checked> {{Tout cocher}}</label>
-    <input type="text" class="form-control input-sm" id="in_historySearch" placeholder="{{Rechercher nom ou PRM}}" style="width:200px;">
-    <?php } ?>
+    <label class="checkbox-inline" style="margin:0;"><input type="checkbox" class="cb_historyType" value="energie" checked> {{Energie}}</label>
+    <label class="checkbox-inline" style="margin:0;"><input type="checkbox" class="cb_historyType" value="courbe"> {{Puissance (courbe)}}</label>
     <span class="hist-spacer"></span>
     <span id="span_historyStatus"></span>
     <a class="btn btn-sm btn-success" id="bt_historyValidate"><i class="fas fa-download"></i> {{Importer}}</a>
   </div>
+
+  <?php if ($eqLogicId == '') { ?>
+  <div class="hist-bar">
+    <label class="checkbox-inline" style="margin:0;"><input type="checkbox" id="cb_historyAll" checked> {{Tout cocher}}</label>
+    <input type="text" class="form-control input-sm" id="in_historySearch" placeholder="{{Rechercher nom ou PRM}}" style="width:200px;">
+  </div>
+  <?php } ?>
 
   <div class="hist-list">
     <?php
@@ -61,7 +67,8 @@ $defDate = date('Y-m-d', strtotime('-1 year'));
   </div>
 
   <div class="hist-help">
-    {{Énergie quotidienne de la date choisie à aujourd'hui (36 mois max). 1 appel par PRM.}}
+    {{Energie : 36 mois max, 1 appel par PRM. Puissance : 24 mois max, 1 appel par tranche de 7 jours et par PRM.}}
+    <span id="span_historyEstimate"></span>
   </div>
 </div>
 
@@ -69,52 +76,98 @@ $defDate = date('Y-m-d', strtotime('-1 year'));
 (function () {
   const $root = $('#div_importHistory')
 
+  // lignes affichées (non masquées par la recherche) et cochables
+  function visibleBoxes() {
+    return $root.find('.hist-row').filter(function () { return this.style.display !== 'none' })
+      .find('.cb_historyPrm:not(:disabled)')
+  }
+
+  // "Tout cocher" reflète l'état des lignes affichées
+  function syncAll() {
+    const $boxes = visibleBoxes()
+    $('#cb_historyAll').prop('checked', $boxes.length > 0 && $boxes.filter(':checked').length === $boxes.length)
+  }
+
+  // estimation du nombre d'appels Enedis
+  function estimate() {
+    const types = $root.find('.cb_historyType:checked').map(function () { return this.value }).get()
+    const nbPrm = $root.find('.cb_historyPrm:checked').length
+    const start = new Date($('#in_historyStart').val())
+    const days = Math.max(0, Math.ceil((Date.now() - start) / 86400000))
+    let perPrm = 0
+    if (types.includes('energie')) perPrm += 1
+    if (types.includes('courbe')) perPrm += Math.ceil(Math.min(days, 730) / 7)
+    $('#span_historyEstimate').html(' — <b>≈ ' + (perPrm * nbPrm) + ' {{appel(s)}}</b>')
+  }
+
   // clic sur la ligne = cocher/décocher
   $root.find('.hist-row:not(.disabled)').on('click', function (e) {
     if ($(e.target).is('input')) return
     const $cb = $(this).find('.cb_historyPrm')
     $cb.prop('checked', !$cb.prop('checked'))
+    syncAll()
+    estimate()
   })
 
-  // filtre sur le nom ou le PRM
+  // recherche sur le nom ou le PRM
   $('#in_historySearch').on('input', function () {
     const q = this.value.trim().toLowerCase()
     $root.find('.hist-row').each(function () {
       const txt = ($(this).find('.hist-name').text() + ' ' + $(this).data('pointid')).toLowerCase()
       $(this).toggle(q === '' || txt.includes(q))
     })
+    syncAll()
   })
 
-  $('#cb_historyAll').on('change', function () {
-    $root.find('.cb_historyPrm:not(:disabled)').prop('checked', this.checked)
+  // "Tout cocher" : bascule sur les lignes affichées
+  $('#cb_historyAll').on('click', function () {
+    const $boxes = visibleBoxes()
+    const allChecked = $boxes.length > 0 && $boxes.filter(':checked').length === $boxes.length
+    $boxes.prop('checked', !allChecked)
+    $(this).prop('checked', !allChecked)
+    estimate()
   })
+
+  $root.find('.cb_historyPrm').on('change', function () {
+    syncAll()
+    estimate()
+  })
+  $root.find('.cb_historyType').on('change', estimate)
+  $('#in_historyStart').on('change', estimate)
 
   $('#bt_historyValidate').on('click', function () {
     const ids = $root.find('.cb_historyPrm:checked').map(function () { return $(this).closest('.hist-row').data('id') }).get()
+    const types = $root.find('.cb_historyType:checked').map(function () { return this.value }).get()
     if (ids.length === 0) return $('#span_historyStatus').html('<span class="label label-warning">{{Aucun PRM sélectionné}}</span>')
+    if (types.length === 0) return $('#span_historyStatus').html('<span class="label label-warning">{{Aucune donnée sélectionnée}}</span>')
     const $bt = $(this).addClass('disabled')
     $root.find('.historyResult').empty()
     $('#span_historyStatus').html('<i class="fas fa-spinner fa-spin"></i> {{Import en cours...}}')
     $.ajax({
       type: 'POST',
       url: 'plugins/enedissge/core/ajax/enedissge.ajax.php',
-      data: { action: 'importHistory', ids: JSON.stringify(ids), dateDebut: $('#in_historyStart').val() },
+      data: { action: 'importHistory', ids: JSON.stringify(ids), types: JSON.stringify(types), dateDebut: $('#in_historyStart').val() },
       dataType: 'json',
       timeout: 0,
-      complete: () => $bt.removeClass('disabled'),
-      error: r => $('#span_historyStatus').html('<span class="label label-danger">{{Erreur}} ' + r.status + '</span>'),
+      complete: function () { $bt.removeClass('disabled') },
+      error: function (r) { $('#span_historyStatus').html('<span class="label label-danger">{{Erreur}} ' + r.status + '</span>') },
       success: function (r) {
         if (r.state != 'ok') return $('#span_historyStatus').html('<span class="label label-danger">' + r.result + '</span>')
         let ok = 0
-        r.result.results.forEach(res => {
+        r.result.results.forEach(function (res) {
           if (res.ok) ok++
-          $root.find('.hist-row[data-pointid="' + res.pointId + '"] .historyResult').html(res.ok
-            ? '<span class="label label-success">' + res.count + ' {{jours}}</span>'
-            : '<span class="label label-danger" title="' + $('<span>').text(res.error).html() + '">{{Erreur}}</span>')
+          let html = ''
+          if (res.energie !== undefined) html += '<span class="label label-success">' + res.energie + ' {{jours}}</span>'
+          if (res.courbe !== undefined) html += '<span class="label label-success">' + res.courbe + ' {{points}}</span>'
+          if (res.errors && res.errors.length) html += '<span class="label label-danger" title="' + $('<span>').text(res.errors.join(' | ')).html() + '">{{Erreur}}</span>'
+          $root.find('.hist-row[data-pointid="' + res.pointId + '"] .historyResult').html(html)
         })
         $('#span_historyStatus').html('<span class="label label-' + (ok == r.result.results.length ? 'success' : 'warning') + '">' + ok + '/' + r.result.results.length + ' {{importé(s)}}</span>')
       }
     })
   })
+
+  syncAll()
+  estimate()
 })()
 </script>

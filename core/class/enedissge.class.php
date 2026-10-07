@@ -214,16 +214,22 @@ class enedissge extends eqLogic {
     }
   }
 
-  /** Appelé par le cron : demande de conso pour chaque PRM actif */
+  /** Appelé par le cron : énergie quotidienne + courbe de charge pour chaque PRM actif */
   public static function dailyPull() {
     foreach (eqLogic::byType(__CLASS__, true) as $eqLogic) {
       if ($eqLogic->getConfiguration('pointId') == '') continue;
       try {
         $eqLogic->pullConso();
       } catch (Exception $e) {
-        log::add(__CLASS__, 'error', $eqLogic->getHumanName() . ' : ' . $e->getMessage());
+        log::add(__CLASS__, 'error', $eqLogic->getHumanName() . ' [énergie] : ' . $e->getMessage());
       }
       sleep(1); // limite SGE : 1 appel/s par webservice
+      try {
+        $eqLogic->pullCourbe(date('Y-m-d', strtotime('-3 days')), date('Y-m-d'));
+      } catch (Exception $e) {
+        log::add(__CLASS__, 'error', $eqLogic->getHumanName() . ' [courbe] : ' . $e->getMessage());
+      }
+      sleep(1);
     }
   }
 
@@ -254,34 +260,98 @@ class enedissge extends eqLogic {
   }
 
   /**
-   * Import d'historique d'énergie pour une liste d'équipements, de $dateDebut à aujourd'hui.
-   * Profondeur max Enedis : 36 mois.
+   * Courbe corrigée uniquement en C1-C4 (Enedis : SGT4H2 en C5), brute sinon.
+   * Le segment vient de la commande info "segment" (service technical).
    */
-  public static function importHistory(array $eqLogicIds, $dateDebut) {
+  public function useCorrectedCurve() {
+    $cmd = $this->getCmd('info', 'segment');
+    $segment = is_object($cmd) ? trim((string) $cmd->execCmd()) : '';
+    return $segment !== '' && $segment !== 'C5';
+  }
+
+  /**
+   * Courbe de charge (puissance active, soutirage) entre deux dates, historisée dans la commande "puissance".
+   * Enedis limite à 7 jours par appel : la période est découpée en tranches.
+   * Pas de 30 min en C5, 5 ou 10 min en C1-C4. Retourne le nombre de points.
+   */
+  public function pullCourbe($dateDebut, $dateFin) {
+    $pointId = $this->getConfiguration('pointId');
+    $corrected = $this->useCorrectedCurve();
+    $start = strtotime($dateDebut);
+    $end = strtotime($dateFin);
+    $count = 0;
+    while ($start < $end) {
+      $chunkEnd = min(strtotime('+7 days', $start), $end);
+      try {
+        $res = self::consulterMesuresDetaillees($pointId, 'COURBE', 'PA', date('Y-m-d', $start), date('Y-m-d', $chunkEnd), 'SOUTIRAGE', 'ACCORD_CLIENT', null, $corrected);
+        $grandeurs = $res['data']['grandeur'] ?? [];
+        if (isset($grandeurs['points'])) $grandeurs = [$grandeurs];
+        $points = $grandeurs[0]['points'] ?? [];
+        if (isset($points['d'])) $points = [$points];
+        // ordre chronologique : la valeur courante de la commande = le point le plus récent
+        usort($points, function ($a, $b) { return strcmp($a['d'] ?? '', $b['d'] ?? ''); });
+        foreach ($points as $point) {
+          if (!isset($point['v'], $point['d'])) continue;
+          $this->checkAndUpdateCmd('puissance', $point['v'], $point['d']);
+          $count++;
+        }
+      } catch (Exception $e) {
+        // tranche sans données : on passe à la suivante
+        if (strpos($e->getMessage(), 'SGT4G3') === false) throw $e;
+        log::add(__CLASS__, 'debug', $this->getHumanName() . ' : pas de courbe du ' . date('Y-m-d', $start) . ' au ' . date('Y-m-d', $chunkEnd));
+      }
+      $start = $chunkEnd;
+      if ($start < $end) sleep(1); // limite SGE : 1 appel/s par webservice
+    }
+    log::add(__CLASS__, 'debug', $this->getHumanName() . ' : ' . $count . ' point(s) de courbe ' . ($corrected ? 'corrigée' : 'brute') . ' du ' . $dateDebut . ' au ' . $dateFin);
+    return $count;
+  }
+
+  /**
+   * Import d'historique pour une liste d'équipements, de $dateDebut à aujourd'hui.
+   * $types : 'energie' (36 mois max) et/ou 'courbe' (24 mois max, tranches de 7 jours).
+   */
+  public static function importHistory(array $eqLogicIds, $dateDebut, array $types = ['energie']) {
+    $types = array_values(array_intersect($types, ['energie', 'courbe']));
+    if (empty($types)) throw new Exception(__('Aucun type de donnée sélectionné', __FILE__));
     $start = strtotime($dateDebut);
     if ($start === false) throw new Exception(__('Date de début invalide', __FILE__));
-    if ($start >= strtotime('today')) throw new Exception(__('La date de début doit être dans le passé', __FILE__));
-    $min = strtotime('-36 months', strtotime('today'));
-    if ($start < $min) $start = $min;
-    $dateDebut = date('Y-m-d', $start);
+    $today = strtotime('today');
+    if ($start >= $today) throw new Exception(__('La date de début doit être dans le passé', __FILE__));
+    $startEnergie = date('Y-m-d', max($start, strtotime('-36 months', $today)));
+    $startCourbe = date('Y-m-d', max($start, strtotime('-24 months', $today)));
+    $dateFin = date('Y-m-d');
 
     $results = [];
     foreach ($eqLogicIds as $id) {
       $eqLogic = self::byId($id);
       if (!is_object($eqLogic) || $eqLogic->getEqType_name() != __CLASS__) continue;
-      $line = ['name' => $eqLogic->getHumanName(), 'pointId' => $eqLogic->getConfiguration('pointId')];
+      $line = ['name' => $eqLogic->getHumanName(), 'pointId' => $eqLogic->getConfiguration('pointId'), 'ok' => true, 'errors' => []];
       if ($line['pointId'] == '') {
-        $results[] = $line + ['ok' => false, 'error' => __('PRM non renseigné', __FILE__)];
+        $results[] = ['ok' => false, 'errors' => [__('PRM non renseigné', __FILE__)]] + $line;
         continue;
       }
-      try {
-        $results[] = $line + ['ok' => true, 'count' => $eqLogic->pullEnergie($dateDebut, date('Y-m-d'))];
-      } catch (Exception $e) {
-        $results[] = $line + ['ok' => false, 'error' => $e->getMessage()];
+      if (in_array('energie', $types)) {
+        try {
+          $line['energie'] = $eqLogic->pullEnergie($startEnergie, $dateFin);
+        } catch (Exception $e) {
+          $line['ok'] = false;
+          $line['errors'][] = __('Energie', __FILE__) . ' : ' . $e->getMessage();
+        }
+        sleep(1); // limite SGE : 1 appel/s par webservice
       }
-      sleep(1); // limite SGE : 1 appel/s par webservice
+      if (in_array('courbe', $types)) {
+        try {
+          $line['courbe'] = $eqLogic->pullCourbe($startCourbe, $dateFin);
+        } catch (Exception $e) {
+          $line['ok'] = false;
+          $line['errors'][] = __('Courbe', __FILE__) . ' : ' . $e->getMessage();
+        }
+        sleep(1);
+      }
+      $results[] = $line;
     }
-    return ['dateDebut' => $dateDebut, 'results' => $results];
+    return ['dateDebut' => date('Y-m-d', $start), 'results' => $results];
   }
 
   /* ================= Appel proxy cloud ================= */
