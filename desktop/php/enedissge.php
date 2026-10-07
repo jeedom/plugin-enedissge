@@ -24,6 +24,11 @@ $eqLogics = eqLogic::byType($plugin->getId());
 				<br>
 				<span>{{Importer une liste}}</span>
 			</div>
+			<div class="cursor logoSecondary" id="bt_importHistory">
+				<i class="fas fa-history"></i>
+				<br>
+				<span>{{Import historique}}</span>
+			</div>
 			<div class="cursor logoSecondary" id="bt_removeAllPrm">
 				<i class="fas fa-trash-alt" style="color:var(--al-danger-color);"></i>
 				<br>

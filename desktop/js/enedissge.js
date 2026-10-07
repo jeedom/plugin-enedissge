@@ -116,3 +116,12 @@ $('#bt_removeAllPrm').off('click').on('click', function () {
     })
   })
 })
+
+$('#bt_importHistory').off('click').on('click', function () {
+  const url = 'index.php?v=d&plugin=enedissge&modal=history'
+  if (typeof jeeDialog !== 'undefined') {
+    jeeDialog.dialog({ id: 'jee_modal', title: '{{Import historique}}', contentUrl: url, width: 700, height: 600 })
+  } else {
+    $('#md_modal').dialog({ title: '{{Import historique}}' }).load(url).dialog('open')
+  }
+})

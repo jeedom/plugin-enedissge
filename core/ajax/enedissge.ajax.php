@@ -33,6 +33,13 @@ try {
       ajax::success(enedissge::importPrm(init('text')));
     }
 
+    if (init('action') == 'importHistory') {
+      set_time_limit(0);
+      $ids = json_decode(init('ids'), true);
+      if (!is_array($ids) || empty($ids)) throw new Exception(__('Aucun PRM sélectionné', __FILE__));
+      ajax::success(enedissge::importHistory($ids, init('dateDebut')));
+    }
+
     if (init('action') == 'removeAllPrm') {
       $count = 0;
       foreach (eqLogic::byType('enedissge') as $eqLogic) {

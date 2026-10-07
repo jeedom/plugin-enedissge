@@ -88,6 +88,7 @@ class enedissge extends eqLogic {
     $this->createInfoCmd('energie', __('Energie', __FILE__), 'Wh', 1);
     $this->createInfoCmd('puissance', __('Puissance', __FILE__), 'W', 2);
   }
+
   /** Crée une commande info numérique historisée si elle n'existe pas encore */
   private function createInfoCmd($logicalId, $name, $unit, $order) {
     $cmd = $this->getCmd('info', $logicalId);
@@ -101,6 +102,7 @@ class enedissge extends eqLogic {
     $cmd->setUnite($unit);
     $cmd->setIsHistorized(1);
     $cmd->setIsVisible(1);
+    $cmd->setConfiguration('historizeMode', 'none');
     $cmd->setOrder($order);
     $cmd->save();
     return $cmd;
@@ -143,25 +145,62 @@ class enedissge extends eqLogic {
     }
   }
 
-  /**
-   * Énergies quotidiennes des 3 derniers jours (rattrape une publication Enedis en retard).
-   * Les valeurs sont historisées à leur date Enedis, une valeur déjà présente est simplement réécrite.
-   */
-  /*
+  /** Relevé quotidien : énergies des 3 derniers jours (rattrape une publication Enedis en retard) */
   public function pullConso($days = 3) {
+    return $this->pullEnergie(date('Y-m-d', strtotime('-' . $days . ' days')), date('Y-m-d'));
+  }
+
+  /**
+   * Récupère les énergies quotidiennes entre deux dates et les historise à leur date Enedis.
+   * Une valeur déjà présente est simplement réécrite. Retourne le nombre de valeurs.
+   */
+  public function pullEnergie($dateDebut, $dateFin) {
     $pointId = $this->getConfiguration('pointId');
-    $res = self::consulterMesuresDetaillees($pointId, 'ENERGIE', 'EA', date('Y-m-d', strtotime('-' . $days . ' days')), date('Y-m-d'));
+    $res = self::consulterMesuresDetaillees($pointId, 'ENERGIE', 'EA', $dateDebut, $dateFin);
     $grandeurs = $res['data']['grandeur'] ?? [];
     if (isset($grandeurs['points'])) $grandeurs = [$grandeurs]; // une seule grandeur renvoyée en objet
     $points = $grandeurs[0]['points'] ?? [];
     if (isset($points['d'])) $points = [$points];               // un seul point renvoyé en objet
+    $count = 0;
     foreach ($points as $point) {
       if (!isset($point['v'], $point['d'])) continue;
       $this->checkAndUpdateCmd('energie', $point['v'], $point['d'] . ' 00:00:00');
+      $count++;
     }
-    log::add(__CLASS__, 'debug', $this->getHumanName() . ' : ' . count($points) . ' valeur(s) d\'énergie');
+    log::add(__CLASS__, 'debug', $this->getHumanName() . ' : ' . $count . ' valeur(s) d\'énergie du ' . $dateDebut . ' au ' . $dateFin);
+    return $count;
   }
-  */
+
+  /**
+   * Import d'historique d'énergie pour une liste d'équipements, de $dateDebut à aujourd'hui.
+   * Profondeur max Enedis : 36 mois.
+   */
+  public static function importHistory(array $eqLogicIds, $dateDebut) {
+    $start = strtotime($dateDebut);
+    if ($start === false) throw new Exception(__('Date de début invalide', __FILE__));
+    if ($start >= strtotime('today')) throw new Exception(__('La date de début doit être dans le passé', __FILE__));
+    $min = strtotime('-36 months', strtotime('today'));
+    if ($start < $min) $start = $min;
+    $dateDebut = date('Y-m-d', $start);
+
+    $results = [];
+    foreach ($eqLogicIds as $id) {
+      $eqLogic = self::byId($id);
+      if (!is_object($eqLogic) || $eqLogic->getEqType_name() != __CLASS__) continue;
+      $line = ['name' => $eqLogic->getHumanName(), 'pointId' => $eqLogic->getConfiguration('pointId')];
+      if ($line['pointId'] == '') {
+        $results[] = $line + ['ok' => false, 'error' => __('PRM non renseigné', __FILE__)];
+        continue;
+      }
+      try {
+        $results[] = $line + ['ok' => true, 'count' => $eqLogic->pullEnergie($dateDebut, date('Y-m-d'))];
+      } catch (Exception $e) {
+        $results[] = $line + ['ok' => false, 'error' => $e->getMessage()];
+      }
+      sleep(1); // limite SGE : 1 appel/s par webservice
+    }
+    return ['dateDebut' => $dateDebut, 'results' => $results];
+  }
 
   /* ================= Appel proxy cloud ================= */
 
