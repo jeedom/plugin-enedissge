@@ -125,3 +125,14 @@ $('#bt_importHistory').off('click').on('click', function () {
     $('#md_modal').dialog({ title: '{{Import historique}}' }).load(url).dialog('open')
   }
 })
+
+$('#bt_eqImportHistory').off('click').on('click', function () {
+  const id = $('.eqLogicAttr[data-l1key=id]').value()
+  if (!id) return
+  const url = 'index.php?v=d&plugin=enedissge&modal=history&eqLogic_id=' + id
+  if (typeof jeeDialog !== 'undefined') {
+    jeeDialog.dialog({ id: 'jee_modal', title: '{{Import historique}}', contentUrl: url, width: 700, height: 300 })
+  } else {
+    $('#md_modal').dialog({ title: '{{Import historique}}' }).load(url).dialog('open')
+  }
+})

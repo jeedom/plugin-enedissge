@@ -2,7 +2,8 @@
 if (!isConnect('admin')) {
   throw new Exception('{{401 - Accès non autorisé}}');
 }
-$eqLogics = eqLogic::byType('enedissge');
+$eqLogicId = init('eqLogic_id');
+$eqLogics = ($eqLogicId != '') ? array_filter([eqLogic::byId($eqLogicId)]) : eqLogic::byType('enedissge');
 $minDate = date('Y-m-d', strtotime('-36 months'));
 $maxDate = date('Y-m-d', strtotime('-1 day'));
 $defDate = date('Y-m-d', strtotime('-1 year'));
@@ -26,8 +27,10 @@ $defDate = date('Y-m-d', strtotime('-1 year'));
     <label style="margin:0;">{{Depuis le}}</label>
     <input type="date" class="form-control input-sm" id="in_historyStart"
       value="<?php echo $defDate; ?>" min="<?php echo $minDate; ?>" max="<?php echo $maxDate; ?>">
+    <?php if ($eqLogicId == '') { ?>
     <label class="checkbox-inline" style="margin:0;"><input type="checkbox" id="cb_historyAll" checked> {{Tout cocher}}</label>
     <input type="text" class="form-control input-sm" id="in_historySearch" placeholder="{{Rechercher nom ou PRM}}" style="width:200px;">
+    <?php } ?>
     <span class="hist-spacer"></span>
     <span id="span_historyStatus"></span>
     <a class="btn btn-sm btn-success" id="bt_historyValidate"><i class="fas fa-download"></i> {{Importer}}</a>
@@ -81,7 +84,7 @@ $defDate = date('Y-m-d', strtotime('-1 year'));
       $(this).toggle(q === '' || txt.includes(q))
     })
   })
-  
+
   $('#cb_historyAll').on('change', function () {
     $root.find('.cb_historyPrm:not(:disabled)').prop('checked', this.checked)
   })
