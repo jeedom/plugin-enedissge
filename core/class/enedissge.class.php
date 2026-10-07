@@ -3,6 +3,87 @@ require_once __DIR__ . '/../../../../core/php/core.inc.php';
 
 class enedissge extends eqLogic {
 
+  /* ================= Gestion des PRM ================= */
+
+  /** Équipement existant pour ce PRM (ou null) */
+  public static function byPointId($pointId) {
+    $eqLogic = self::byLogicalId($pointId, __CLASS__);
+    if (is_object($eqLogic)) return $eqLogic;
+    // anciens équipements créés sans logicalId
+    foreach (self::byTypeAndSearchConfiguration(__CLASS__, '"pointId":"' . $pointId . '"') as $eqLogic) {
+      if ($eqLogic->getConfiguration('pointId') == $pointId) return $eqLogic;
+    }
+    return null;
+  }
+
+  /**
+   * Import d'une liste de PRM (texte collé ou contenu d'un CSV/TXT).
+   * Une ligne par PRM, nom du site optionnel : "PRM" ou "PRM;Nom du site" (séparateurs ; , tabulation).
+   * Sans nom, le numéro de PRM est utilisé comme nom d'équipement.
+   * Retour : ['created' => [...], 'existing' => [...], 'invalid' => [...]]
+   */
+  public static function importPrm($text) {
+    $result = ['created' => [], 'existing' => [], 'invalid' => []];
+    $lines = preg_split('/\r\n|\r|\n/', (string) $text);
+    foreach ($lines as $line) {
+      $line = trim($line);
+      if ($line === '') continue;
+      $cols = array_map(function ($c) { return trim($c, " \t\"'"); }, preg_split('/[;,\t]/', $line));
+      $pointId = '';
+      $name = '';
+      foreach ($cols as $col) {
+        $digits = preg_replace('/\s+/', '', $col);
+        if ($pointId === '' && preg_match('/^\d{14}$/', $digits)) {
+          $pointId = $digits;
+        } elseif ($name === '' && $col !== '') {
+          $name = $col;
+        }
+      }
+      if ($pointId === '') {
+        if (!preg_match('/^(prm|pdl|point)/i', $line)) $result['invalid'][] = $line; // ignore la ligne d'en-tête
+        continue;
+      }
+      if (is_object(self::byPointId($pointId)) || in_array($pointId, $result['created'])) {
+        $result['existing'][] = $pointId;
+        continue;
+      }
+      $eqLogic = new self();
+      $eqLogic->setEqType_name(__CLASS__);
+      $eqLogic->setLogicalId($pointId);
+      $eqLogic->setName($name !== '' ? $name : $pointId);
+      $eqLogic->setConfiguration('pointId', $pointId);
+      $eqLogic->setIsEnable(1);
+      $eqLogic->setIsVisible(1);
+      try {
+        $eqLogic->save();
+      } catch (Exception $e) {
+        // nom déjà utilisé : on suffixe avec le PRM
+        $eqLogic->setName($eqLogic->getName() . ' ' . $pointId);
+        $eqLogic->save();
+      }
+      $result['created'][] = $pointId;
+    }
+    return $result;
+  }
+
+  public function preSave() {
+    $pointId = preg_replace('/\s+/', '', (string) $this->getConfiguration('pointId'));
+    // création via "Ajouter" : le PRM sera saisi ensuite
+    if ($pointId === '') {
+      $this->setLogicalId('');
+      return;
+    }
+    if (!preg_match('/^\d{14}$/', $pointId)) {
+      throw new Exception(__('Le PRM doit comporter 14 chiffres', __FILE__));
+    }
+    $other = self::byPointId($pointId);
+    if (is_object($other) && $other->getId() != $this->getId()) {
+      throw new Exception(__('Ce PRM existe déjà', __FILE__) . ' : ' . $other->getHumanName());
+    }
+    $this->setConfiguration('pointId', $pointId);
+    $this->setLogicalId($pointId);
+  }
+
   /* ================= Appel proxy cloud ================= */
 
   /**
@@ -30,13 +111,13 @@ class enedissge extends eqLogic {
     ]);
     $response = curl_exec($ch);
     $http = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $sent = curl_getinfo($ch, CURLINFO_HEADER_OUT);
     $err = curl_error($ch);
     curl_close($ch);
     log::add(__CLASS__, 'debug', '[' . $service . '] << HTTP ' . $http . ' ' . $response);
 
     if ($response === false) throw new Exception('cURL : ' . $err);
     $result = json_decode($response, true);
-    if ($http >= 400 && !isset($result['state'])) throw new Exception('SGE [' . $service . '] : HTTP ' . $http . ' ' . $response);
     if (!is_array($result)) {
       throw new Exception(__('Réponse invalide du service SGE', __FILE__) . ' : ' . $response);
     }

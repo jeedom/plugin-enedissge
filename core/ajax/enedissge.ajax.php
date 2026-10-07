@@ -29,7 +29,18 @@ try {
   */
     ajax::init();
 
+    if (init('action') == 'importPrm') {
+      ajax::success(enedissge::importPrm(init('text')));
+    }
 
+    if (init('action') == 'removeAllPrm') {
+      $count = 0;
+      foreach (eqLogic::byType('enedissge') as $eqLogic) {
+        $eqLogic->remove();
+        $count++;
+      }
+      ajax::success($count);
+    }
 
     throw new Exception(__('Aucune méthode correspondante à', __FILE__) . ' : ' . init('action'));
     /*     * *********Catch exeption*************** */

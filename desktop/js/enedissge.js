@@ -85,3 +85,34 @@ function addCmdToTable(_cmd) {
     }
   })
 }
+
+$('#bt_importPrm').off('click').on('click', function () {
+  const url = 'index.php?v=d&plugin=enedissge&modal=import'
+  if (typeof jeeDialog !== 'undefined') {
+    jeeDialog.dialog({ id: 'jee_modal', title: '{{Importer une liste de PRM}}', contentUrl: url, width: 600, height: 520 })
+  } else {
+    $('#md_modal').dialog({ title: '{{Importer une liste de PRM}}' }).load(url).dialog('open')
+  }
+})
+
+$('#bt_removeAllPrm').off('click').on('click', function () {
+  const msg = '{{Supprimer TOUS les PRM et leurs historiques ? Action irréversible.}}'
+  const confirmFn = (typeof jeeDialog !== 'undefined')
+    ? cb => jeeDialog.confirm(msg, cb)
+    : cb => bootbox.confirm(msg, cb)
+  confirmFn(function (ok) {
+    if (!ok) return
+    $.ajax({
+      type: 'POST',
+      url: 'plugins/enedissge/core/ajax/enedissge.ajax.php',
+      data: { action: 'removeAllPrm' },
+      dataType: 'json',
+      success: function (r) {
+        if (r.state != 'ok') {
+          return $.fn.showAlert ? $.fn.showAlert({ message: r.result, level: 'danger' }) : alert(r.result)
+        }
+        window.location.reload()
+      }
+    })
+  })
+})
