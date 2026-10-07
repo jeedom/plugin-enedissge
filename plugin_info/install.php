@@ -19,12 +19,15 @@ require_once dirname(__FILE__) . '/../../../core/php/core.inc.php';
 
 // Fonction exécutée automatiquement après l'installation du plugin
 function enedissge_install() {
+    enedissge::setupCron();
 }
 
 // Fonction exécutée automatiquement après la mise à jour du plugin
 function enedissge_update() {
+    enedissge::setupCron();
 }
 
 // Fonction exécutée automatiquement après la suppression du plugin
 function enedissge_remove() {
+    enedissge::removeCron();
 }

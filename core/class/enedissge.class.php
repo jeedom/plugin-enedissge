@@ -84,6 +84,85 @@ class enedissge extends eqLogic {
     $this->setLogicalId($pointId);
   }
 
+  public function postSave() {
+    $this->createInfoCmd('energie', __('Energie', __FILE__), 'Wh', 1);
+    $this->createInfoCmd('puissance', __('Puissance', __FILE__), 'W', 2);
+  }
+  /** Crée une commande info numérique historisée si elle n'existe pas encore */
+  private function createInfoCmd($logicalId, $name, $unit, $order) {
+    $cmd = $this->getCmd('info', $logicalId);
+    if (is_object($cmd)) return $cmd;
+    $cmd = new enedissgeCmd();
+    $cmd->setEqLogic_id($this->getId());
+    $cmd->setLogicalId($logicalId);
+    $cmd->setName($name);
+    $cmd->setType('info');
+    $cmd->setSubType('numeric');
+    $cmd->setUnite($unit);
+    $cmd->setIsHistorized(1);
+    $cmd->setIsVisible(1);
+    $cmd->setOrder($order);
+    $cmd->save();
+    return $cmd;
+  }
+
+  /* ================= Relevé quotidien ================= */
+
+  /** Crée (ou réactive) le cron quotidien, à une heure aléatoire entre 1h00 et 5h59 */
+  public static function setupCron() {
+    $cron = cron::byClassAndFunction(__CLASS__, 'dailyPull');
+    if (!is_object($cron)) {
+      $cron = new cron();
+      $cron->setClass(__CLASS__);
+      $cron->setFunction('dailyPull');
+      // heure aléatoire par box pour étaler la charge sur le cloud / Enedis
+      $cron->setSchedule(rand(0, 59) . ' ' . rand(1, 5) . ' * * *');
+    }
+    $cron->setEnable(1);
+    $cron->setDeamon(0);
+    $cron->setTimeout(60);
+    $cron->save();
+    log::add(__CLASS__, 'info', 'Cron quotidien : ' . $cron->getSchedule());
+  }
+
+  public static function removeCron() {
+    $cron = cron::byClassAndFunction(__CLASS__, 'dailyPull');
+    if (is_object($cron)) $cron->remove();
+  }
+
+  /** Appelé par le cron : demande de conso pour chaque PRM actif */
+  public static function dailyPull() {
+    foreach (eqLogic::byType(__CLASS__, true) as $eqLogic) {
+      if ($eqLogic->getConfiguration('pointId') == '') continue;
+      try {
+        $eqLogic->pullConso();
+      } catch (Exception $e) {
+        log::add(__CLASS__, 'error', $eqLogic->getHumanName() . ' : ' . $e->getMessage());
+      }
+      sleep(1); // limite SGE : 1 appel/s par webservice
+    }
+  }
+
+  /**
+   * Énergies quotidiennes des 3 derniers jours (rattrape une publication Enedis en retard).
+   * Les valeurs sont historisées à leur date Enedis, une valeur déjà présente est simplement réécrite.
+   */
+  /*
+  public function pullConso($days = 3) {
+    $pointId = $this->getConfiguration('pointId');
+    $res = self::consulterMesuresDetaillees($pointId, 'ENERGIE', 'EA', date('Y-m-d', strtotime('-' . $days . ' days')), date('Y-m-d'));
+    $grandeurs = $res['data']['grandeur'] ?? [];
+    if (isset($grandeurs['points'])) $grandeurs = [$grandeurs]; // une seule grandeur renvoyée en objet
+    $points = $grandeurs[0]['points'] ?? [];
+    if (isset($points['d'])) $points = [$points];               // un seul point renvoyé en objet
+    foreach ($points as $point) {
+      if (!isset($point['v'], $point['d'])) continue;
+      $this->checkAndUpdateCmd('energie', $point['v'], $point['d'] . ' 00:00:00');
+    }
+    log::add(__CLASS__, 'debug', $this->getHumanName() . ' : ' . count($points) . ' valeur(s) d\'énergie');
+  }
+  */
+
   /* ================= Appel proxy cloud ================= */
 
   /**

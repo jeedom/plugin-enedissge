@@ -143,22 +143,6 @@ $eqLogics = eqLogic::byType($plugin->getId());
 									<input type="text" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="pointId" maxlength="14" placeholder="{{14 chiffres}}">
 								</div>
 							</div>
-							<!-- Fréquence de relevé : sera utilisée par le cron (pas encore implémenté) -->
-							<div class="form-group">
-								<label class="col-sm-4 control-label">{{Fréquence de relevé}}
-									<sup><i class="fas fa-question-circle tooltips" title="{{Cron de récupération des données (ex : une fois par jour)}}"></i></sup>
-								</label>
-								<div class="col-sm-6">
-									<div class="input-group">
-										<input type="text" class="eqLogicAttr form-control roundedLeft" data-l1key="configuration" data-l2key="autorefresh" placeholder="{{Cliquer sur ? pour afficher l'assistant cron}}">
-										<span class="input-group-btn">
-											<a class="btn btn-default cursor jeeHelper roundedRight" data-helper="cron" title="Assistant cron">
-												<i class="fas fa-question-circle"></i>
-											</a>
-										</span>
-									</div>
-								</div>
-							</div>
 						</div>
 
 						<!-- Partie droite de l'onglet "Équipement" -->
