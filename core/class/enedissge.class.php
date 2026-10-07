@@ -3,6 +3,25 @@ require_once __DIR__ . '/../../../../core/php/core.inc.php';
 
 class enedissge extends eqLogic {
 
+  /** Infos techniques et contractuelles (service technical) : logicalId => [nom, chemin dans data.point, sous-type, unité] */
+  const INFOS = [
+    'adresse'            => ['Adresse', 'donneesGenerales.adresseInstallation.numeroEtNomVoie', 'string', ''],
+    'code_postal'        => ['Code postal', 'donneesGenerales.adresseInstallation.codePostal', 'string', ''],
+    'commune'            => ['Commune', 'donneesGenerales.adresseInstallation.commune.libelle', 'string', ''],
+    'etat_contrat'       => ['Etat contrat', 'donneesGenerales.etatContractuel.libelle', 'string', ''],
+    'segment'            => ['Segment', 'donneesGenerales.segment.libelle', 'string', ''],
+    'type_compteur'      => ['Type compteur', 'situationComptage.dispositifComptage.typeComptage.libelle', 'string', ''],
+    'heures_creuses'     => ['Heures creuses', 'situationComptage.dispositifComptage.relais.plageHeuresCreuses', 'string', ''],
+    'tarif_acheminement' => ['Tarif acheminement', 'situationContractuelle.structureTarifaire.formuleTarifaireAcheminement.libelle', 'string', ''],
+    'puissance_souscrite'=> ['Puissance souscrite', 'situationContractuelle.structureTarifaire.puissanceSouscriteMax.valeur', 'numeric', 'kVA'],
+    'puissance_raccordement' => ['Puissance raccordement', 'situationAlimentation.alimentationPrincipale.puissanceRaccordementSoutirage.valeur', 'numeric', 'kVA'],
+  ];
+
+  /** Positionné en preSave quand le PRM change, pour rafraîchir les infos en postSave */
+  private $_prmChanged = false;
+  /** Permet à l'import en masse de ne pas appeler Enedis pour chaque PRM */
+  public $_skipInfos = false;
+
   /* ================= Gestion des PRM ================= */
 
   /** Équipement existant pour ce PRM (ou null) */
@@ -54,6 +73,7 @@ class enedissge extends eqLogic {
       $eqLogic->setConfiguration('pointId', $pointId);
       $eqLogic->setIsEnable(1);
       $eqLogic->setIsVisible(1);
+      $eqLogic->_skipInfos = true; // pas d'appel Enedis à l'import (quota), le cron hebdo s'en charge
       try {
         $eqLogic->save();
       } catch (Exception $e) {
@@ -80,17 +100,32 @@ class enedissge extends eqLogic {
     if (is_object($other) && $other->getId() != $this->getId()) {
       throw new Exception(__('Ce PRM existe déjà', __FILE__) . ' : ' . $other->getHumanName());
     }
+    $old = ($this->getId() != '') ? self::byId($this->getId()) : null;
+    $this->_prmChanged = !is_object($old) || $old->getConfiguration('pointId') != $pointId;
     $this->setConfiguration('pointId', $pointId);
     $this->setLogicalId($pointId);
   }
 
   public function postSave() {
-    $this->createInfoCmd('energie', __('Energie', __FILE__), 'Wh', 1);
-    $this->createInfoCmd('puissance', __('Puissance', __FILE__), 'W', 2);
+    $this->createInfoCmd('energie', __('Energie', __FILE__), 'numeric', 'Wh', 1, 1);
+    $this->createInfoCmd('puissance', __('Puissance', __FILE__), 'numeric', 'W', 2, 1);
+    $order = 10;
+    foreach (self::INFOS as $logicalId => $info) {
+      $this->createInfoCmd($logicalId, __($info[0], __FILE__), $info[2], $info[3], $order++, 0);
+    }
+    // nouveau PRM ou PRM modifié : infos immédiates (hors import en masse)
+    if ($this->_prmChanged && !$this->_skipInfos && $this->getConfiguration('pointId') != '') {
+      $this->_prmChanged = false;
+      try {
+        $this->refreshInfos();
+      } catch (Exception $e) {
+        log::add(__CLASS__, 'warning', $this->getHumanName() . ' : infos non récupérées : ' . $e->getMessage());
+      }
+    }
   }
 
-  /** Crée une commande info numérique historisée si elle n'existe pas encore */
-  private function createInfoCmd($logicalId, $name, $unit, $order) {
+  /** Crée une commande info si elle n'existe pas encore */
+  private function createInfoCmd($logicalId, $name, $subType, $unit, $order, $historized) {
     $cmd = $this->getCmd('info', $logicalId);
     if (is_object($cmd)) return $cmd;
     $cmd = new enedissgeCmd();
@@ -98,38 +133,85 @@ class enedissge extends eqLogic {
     $cmd->setLogicalId($logicalId);
     $cmd->setName($name);
     $cmd->setType('info');
-    $cmd->setSubType('numeric');
+    $cmd->setSubType($subType);
     $cmd->setUnite($unit);
-    $cmd->setIsHistorized(1);
-    $cmd->setIsVisible(1);
+    $cmd->setIsHistorized($historized);
     $cmd->setConfiguration('historizeMode', 'none');
+    $cmd->setIsVisible(1);
     $cmd->setOrder($order);
     $cmd->save();
     return $cmd;
   }
 
+  /* ================= Infos techniques et contractuelles ================= */
+
+  /** Lit une valeur dans un tableau par chemin pointé "a.b.c" */
+  private static function getPath(array $data, $path) {
+    foreach (explode('.', $path) as $key) {
+      if (!is_array($data) || !isset($data[$key])) return null;
+      $data = $data[$key];
+    }
+    return is_array($data) ? null : $data;
+  }
+
+  /** Appel technical et mise à jour des commandes infos */
+  public function refreshInfos() {
+    $res = self::consulterDonneesTechniques($this->getConfiguration('pointId'));
+    $point = $res['data']['point'] ?? [];
+    foreach (self::INFOS as $logicalId => $info) {
+      $value = self::getPath($point, $info[1]);
+      if ($value !== null) $this->checkAndUpdateCmd($logicalId, $value);
+    }
+    log::add(__CLASS__, 'debug', $this->getHumanName() . ' : infos techniques mises à jour');
+  }
+
+  /** Appelé par le cron hebdo */
+  public static function weeklyInfos() {
+    foreach (eqLogic::byType(__CLASS__, true) as $eqLogic) {
+      if ($eqLogic->getConfiguration('pointId') == '') continue;
+      try {
+        $eqLogic->refreshInfos();
+      } catch (Exception $e) {
+        log::add(__CLASS__, 'error', $eqLogic->getHumanName() . ' : ' . $e->getMessage());
+      }
+      sleep(1); // limite SGE : 1 appel/s par webservice
+    }
+  }
+
   /* ================= Relevé quotidien ================= */
 
-  /** Crée (ou réactive) le cron quotidien, à une heure aléatoire entre 1h00 et 5h59 */
+  /**
+   * Crée (ou réactive) les crons du plugin, à horaire aléatoire entre 1h00 et 5h59 :
+   *  - dailyPull   : relevé de conso, tous les jours
+   *  - weeklyInfos : infos techniques et contractuelles, un jour aléatoire par semaine
+   * L'horaire n'est tiré qu'à la création, une mise à jour le conserve.
+   */
   public static function setupCron() {
-    $cron = cron::byClassAndFunction(__CLASS__, 'dailyPull');
-    if (!is_object($cron)) {
-      $cron = new cron();
-      $cron->setClass(__CLASS__);
-      $cron->setFunction('dailyPull');
-      // heure aléatoire par box pour étaler la charge sur le cloud / Enedis
-      $cron->setSchedule(rand(0, 59) . ' ' . rand(1, 5) . ' * * *');
+    $crons = [
+      'dailyPull' => rand(0, 59) . ' ' . rand(1, 5) . ' * * *',
+      'weeklyInfos' => rand(0, 59) . ' ' . rand(1, 5) . ' * * ' . rand(0, 6),
+    ];
+    foreach ($crons as $function => $schedule) {
+      $cron = cron::byClassAndFunction(__CLASS__, $function);
+      if (!is_object($cron)) {
+        $cron = new cron();
+        $cron->setClass(__CLASS__);
+        $cron->setFunction($function);
+        $cron->setSchedule($schedule);
+      }
+      $cron->setEnable(1);
+      $cron->setDeamon(0);
+      $cron->setTimeout(60);
+      $cron->save();
+      log::add(__CLASS__, 'info', 'Cron ' . $function . ' : ' . $cron->getSchedule());
     }
-    $cron->setEnable(1);
-    $cron->setDeamon(0);
-    $cron->setTimeout(60);
-    $cron->save();
-    log::add(__CLASS__, 'info', 'Cron quotidien : ' . $cron->getSchedule());
   }
 
   public static function removeCron() {
-    $cron = cron::byClassAndFunction(__CLASS__, 'dailyPull');
-    if (is_object($cron)) $cron->remove();
+    foreach (['dailyPull', 'weeklyInfos'] as $function) {
+      $cron = cron::byClassAndFunction(__CLASS__, $function);
+      if (is_object($cron)) $cron->remove();
+    }
   }
 
   /** Appelé par le cron : demande de conso pour chaque PRM actif */
