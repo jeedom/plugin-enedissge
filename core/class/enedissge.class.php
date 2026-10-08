@@ -113,6 +113,9 @@ class enedissge extends eqLogic {
       $this->createInfoCmd('energie_injection', __('Energie injectée', __FILE__), 'numeric', 'Wh', 3, 1);
       $this->createInfoCmd('puissance_injection', __('Puissance injectée', __FILE__), 'numeric', 'W', 4, 1);
     }
+    $this->createInfoCmd('mandat_valide', __('Mandat valide', __FILE__), 'binary', '', 5, 0);
+    $this->createInfoCmd('mandat_fin', __('Fin de mandat', __FILE__), 'string', '', 6, 0);
+    $this->createInfoCmd('mandat_jours', __('Mandat jours restants', __FILE__), 'numeric', 'j', 7, 0);
     $order = 10;
     foreach (self::INFOS as $logicalId => $info) {
       $this->createInfoCmd($logicalId, __($info[0], __FILE__), $info[2], $info[3], $order++, $info[4]);
@@ -126,6 +129,8 @@ class enedissge extends eqLogic {
         log::add(__CLASS__, 'warning', $this->getHumanName() . ' : infos non récupérées : ' . $e->getMessage());
       }
     }
+    // état du mandat à jour dès la sauvegarde
+    if ($this->getConfiguration('pointId') != '') $this->refreshMandat();
   }
 
   /** Crée une commande info si elle n'existe pas encore */
@@ -160,6 +165,7 @@ class enedissge extends eqLogic {
 
   /** Appel technical et mise à jour des commandes infos */
   public function refreshInfos() {
+    $this->assertMandat();
     $res = self::consulterDonneesTechniques($this->getConfiguration('pointId'));
     $point = $res['data']['point'] ?? [];
     foreach (self::INFOS as $logicalId => $info) {
@@ -179,6 +185,67 @@ class enedissge extends eqLogic {
         log::add(__CLASS__, 'error', $eqLogic->getHumanName() . ' : ' . $e->getMessage());
       }
       sleep(1); // limite SGE : 1 appel/s par webservice
+    }
+  }
+
+  /* ================= Mandats (liste PRM du compte market) ================= */
+
+  /**
+   * Mandats déclarés sur le compte market : [pointId => 'Y-m-d' | null].
+   * Format accepté par élément : "PRM" ou "PRM:YYYY-MM-DD".
+   */
+  public static function getMandats() {
+    $mandats = [];
+    $liste = (array) config::byKey('market::enedis_prm', 'core', array());
+    foreach ($liste as $item) {
+      $parts = explode(':', trim((string) $item));
+      $pointId = preg_replace('/\D/', '', $parts[0]);
+      if (strlen($pointId) != 14) continue;
+      $date = (isset($parts[1]) && strtotime($parts[1]) !== false) ? date('Y-m-d', strtotime($parts[1])) : null;
+      $mandats[$pointId] = $date;
+    }
+    return $mandats;
+  }
+
+  /**
+   * Mandat de l'équipement : [connu, date de fin 'Y-m-d' | null].
+   * TEST : la date saisie sur l'équipement (mandatFinTest) prime sur le market, à retirer ensuite.
+   */
+  public function getMandat() {
+    $test = trim((string) $this->getConfiguration('mandatFinTest'));
+    if ($test !== '' && strtotime($test) !== false) return [true, date('Y-m-d', strtotime($test))];
+    $mandats = self::getMandats();
+    $pointId = $this->getConfiguration('pointId');
+    if (array_key_exists($pointId, $mandats)) return [true, $mandats[$pointId]];
+    return [false, null];
+  }
+
+  /** Lève une exception si le PRM n'a pas de mandat valide */
+  public function assertMandat() {
+    list($known, $date) = $this->getMandat();
+    $pointId = $this->getConfiguration('pointId');
+    if (!$known) {
+      throw new Exception(__('Aucun mandat pour ce PRM sur le compte market', __FILE__) . ' (' . $pointId . ')');
+    }
+    if ($date !== null && $date < date('Y-m-d')) {
+      throw new Exception(__('Mandat expiré le', __FILE__) . ' ' . $date . ' (' . $pointId . ')');
+    }
+  }
+
+  /** Met à jour les commandes de mandat de l'équipement */
+  public function refreshMandat() {
+    list($known, $date) = $this->getMandat();
+    $jours = ($date !== null) ? (int) floor((strtotime($date) - strtotime('today')) / 86400) : null;
+    $this->checkAndUpdateCmd('mandat_valide', ($known && ($jours === null || $jours >= 0)) ? 1 : 0);
+    $this->checkAndUpdateCmd('mandat_fin', ($date !== null) ? $date : '');
+    if ($jours !== null) $this->checkAndUpdateCmd('mandat_jours', $jours);
+  }
+
+  /** Mise à jour des mandats de tous les équipements */
+  public static function syncMandats() {
+    foreach (eqLogic::byType(__CLASS__, true) as $eqLogic) {
+      if ($eqLogic->getConfiguration('pointId') == '') continue;
+      $eqLogic->refreshMandat();
     }
   }
 
@@ -232,6 +299,7 @@ class enedissge extends eqLogic {
 
   /** Appelé par le cron : énergie quotidienne + courbe de charge, pour chaque PRM actif et chaque sens */
   public static function dailyPull() {
+    self::syncMandats();
     foreach (eqLogic::byType(__CLASS__, true) as $eqLogic) {
       if ($eqLogic->getConfiguration('pointId') == '') continue;
       foreach ($eqLogic->getSensList() as $sens) {
@@ -262,6 +330,7 @@ class enedissge extends eqLogic {
    * Une valeur déjà présente est simplement réécrite. Retourne le nombre de valeurs.
    */
   public function pullEnergie($dateDebut, $dateFin, $sens = 'SOUTIRAGE') {
+    $this->assertMandat();
     $pointId = $this->getConfiguration('pointId');
     $cmd = self::cmdFor('energie', $sens);
     $res = self::consulterMesuresDetaillees($pointId, 'ENERGIE', 'EA', $dateDebut, $dateFin, $sens);
@@ -296,6 +365,7 @@ class enedissge extends eqLogic {
    * Pas de 30 min en C5, 5 ou 10 min en C1-C4. Retourne le nombre de points.
    */
   public function pullCourbe($dateDebut, $dateFin, $sens = 'SOUTIRAGE') {
+    $this->assertMandat();
     $pointId = $this->getConfiguration('pointId');
     $cmd = self::cmdFor('puissance', $sens);
     $corrected = $this->useCorrectedCurve();

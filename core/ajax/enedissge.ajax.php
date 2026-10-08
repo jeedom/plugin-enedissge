@@ -32,6 +32,19 @@ try {
     ajax::success($count);
   }
 
+  if (init('action') == 'refreshInfos') {
+    $eqLogic = enedissge::byId(init('id'));
+    if (!is_object($eqLogic) || $eqLogic->getEqType_name() != 'enedissge') {
+      throw new Exception(__('Equipement introuvable', __FILE__));
+    }
+    if ($eqLogic->getConfiguration('pointId') == '') {
+      throw new Exception(__('PRM non renseigné', __FILE__));
+    }
+    $eqLogic->refreshInfos();
+    $eqLogic->refreshMandat();
+    ajax::success();
+  }
+
   throw new Exception(__('Aucune méthode correspondante à', __FILE__) . ' : ' . init('action'));
 } catch (Exception $e) {
   ajax::error(displayException($e), $e->getCode());

@@ -136,3 +136,39 @@ $('#bt_eqImportHistory').off('click').on('click', function () {
     $('#md_modal').dialog({ title: '{{Import historique}}' }).load(url).dialog('open')
   }
 })
+
+function printEqLogic(_eqLogic) {
+  const msg = (typeof enedissgeNoMandat !== 'undefined') ? enedissgeNoMandat[_eqLogic.id] : null
+  if (msg) {
+    $('#span_noMandat').text(msg)
+    $('#div_noMandat').show()
+  } else {
+    $('#div_noMandat').hide()
+  }
+}
+
+$('#bt_eqRefreshInfos').off('click').on('click', function () {
+  const id = $('.eqLogicAttr[data-l1key=id]').value()
+  if (!id) return
+  const $bt = $(this).addClass('disabled')
+  $bt.find('i').addClass('fa-spin')
+  $.ajax({
+    type: 'POST',
+    url: 'plugins/enedissge/core/ajax/enedissge.ajax.php',
+    data: { action: 'refreshInfos', id: id },
+    dataType: 'json',
+    complete: function () {
+      $bt.removeClass('disabled')
+      $bt.find('i').removeClass('fa-spin')
+    },
+    success: function (r) {
+      if (r.state != 'ok') {
+        return (window.jeedomUtils && jeedomUtils.showAlert)
+          ? jeedomUtils.showAlert({ message: r.result, level: 'danger' })
+          : $.fn.showAlert({ message: r.result, level: 'danger' })
+      }
+      // recharge l'équipement pour afficher les nouvelles valeurs
+      window.location.href = 'index.php?v=d&m=enedissge&p=enedissge&id=' + id
+    }
+  })
+})

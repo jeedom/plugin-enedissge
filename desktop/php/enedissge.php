@@ -6,6 +6,18 @@ if (!isConnect('admin')) {
 $plugin = plugin::byId('enedissge');
 sendVarToJS('eqType', $plugin->getId());
 $eqLogics = eqLogic::byType($plugin->getId());
+// PRM sans mandat valide : [eqLogic_id => message]
+$noMandat = [];
+foreach ($eqLogics as $eqLogic) {
+	if ($eqLogic->getConfiguration('pointId') == '') continue;
+	list($known, $date) = $eqLogic->getMandat();
+	if (!$known) {
+		$noMandat[$eqLogic->getId()] = __('Aucun mandat trouvé pour ce PRM.', __FILE__);
+	} elseif ($date !== null && $date < date('Y-m-d')) {
+		$noMandat[$eqLogic->getId()] = __('Le mandat de ce PRM a expiré le', __FILE__) . ' ' . date('d/m/Y', strtotime($date)) . '.';
+	}
+}
+sendVarToJS('enedissgeNoMandat', $noMandat);
 ?>
 
 <div class="row row-overflow">
@@ -79,6 +91,7 @@ $eqLogics = eqLogic::byType($plugin->getId());
 			<span class="input-group-btn">
 				<!-- Les balises <a></a> sont volontairement fermées à la ligne suivante pour éviter les espaces entre les boutons. Ne pas modifier -->
 				<a class="btn btn-sm btn-default roundedLeft" id="bt_eqImportHistory"><i class="fas fa-history"></i><span class="hidden-xs"> {{Historique}}</span>
+				</a><a class="btn btn-sm btn-default" id="bt_eqRefreshInfos"><i class="fas fa-sync"></i><span class="hidden-xs"> {{Infos Enedis}}</span>
 				</a><a class="btn btn-sm btn-default eqLogicAction" data-action="configure"><i class="fas fa-cogs"></i><span class="hidden-xs"> {{Configuration avancée}}</span>
 				</a><a class="btn btn-sm btn-success eqLogicAction" data-action="save"><i class="fas fa-check-circle"></i> {{Sauvegarder}}
 				</a><a class="btn btn-sm btn-danger eqLogicAction roundedRight" data-action="remove"><i class="fas fa-minus-circle"></i> {{Supprimer}}
@@ -94,6 +107,10 @@ $eqLogics = eqLogic::byType($plugin->getId());
 		<div class="tab-content">
 			<!-- Onglet de configuration de l'équipement -->
 			<div role="tabpanel" class="tab-pane active" id="eqlogictab">
+				<div class="alert alert-warning" id="div_noMandat" style="display:none;">
+					<i class="fas fa-exclamation-triangle"></i> <span id="span_noMandat"></span>
+					{{Les données Enedis ne peuvent pas être récupérées. Contactez le support Jeedom pour vérifier le mandat.}}
+				</div>
 				<form class="form-horizontal">
 					<fieldset>
 						<div class="col-lg-6">

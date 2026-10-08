@@ -28,6 +28,9 @@ foreach ($eqLogics as $eqLogic) {
     'compteur' => enedissgePanelValue($eqLogic, 'type_compteur'),
     'etat' => enedissgePanelValue($eqLogic, 'etat_contrat'),
     'segment' => enedissgePanelValue($eqLogic, 'segment'),
+    'mandat_valide' => enedissgePanelValue($eqLogic, 'mandat_valide'),
+    'mandat_fin' => enedissgePanelValue($eqLogic, 'mandat_fin'),
+    'mandat_jours' => enedissgePanelValue($eqLogic, 'mandat_jours'),
   ];
 }
 ?>
@@ -65,6 +68,7 @@ foreach ($eqLogics as $eqLogic) {
           <th data-col="3" data-type="num">{{Puissances}}<i class="fas fa-sort sort-icon"></i></th>
           <th data-col="4">{{Tarif acheminement}}<i class="fas fa-sort sort-icon"></i></th>
           <th data-col="5">{{Compteur}}<i class="fas fa-sort sort-icon"></i></th>
+          <th data-col="6" data-type="num">{{Mandat}}<i class="fas fa-sort sort-icon"></i></th>
         </tr>
       </thead>
       <tbody>
@@ -102,6 +106,24 @@ foreach ($eqLogics as $eqLogic) {
           if ($r['segment'] !== '') echo '<span class="label label-info">' . $r['segment'] . '</span>';
           if ($r['etat'] !== '') echo '<span class="label label-' . $etatClass . '">' . $r['etat'] . '</span>';
           echo '</div>';
+          echo '</td>';
+          // Mandat : valide / fin / jours restants (tri sur les jours, invalide en premier)
+          $jours = ($r['mandat_jours'] !== '') ? (int) $r['mandat_jours'] : null;
+          $sortMandat = ($r['mandat_valide'] !== '1') ? -99999 : (($jours !== null) ? $jours : 99999);
+          echo '<td data-sort="' . $sortMandat . '">';
+          if ($r['mandat_valide'] === '1') {
+            echo '<span class="label label-success"><i class="fas fa-check"></i> {{Valide}}</span>';
+          } else {
+            echo '<span class="label label-danger"><i class="fas fa-times"></i> {{Non valide}}</span>';
+          }
+          if ($r['mandat_fin'] !== '') {
+            echo '<div class="sge-sub" style="margin-top:4px;">{{Fin le}} ' . date('d/m/Y', strtotime($r['mandat_fin'])) . '</div>';
+          }
+          if ($jours !== null) {
+            $joursClass = ($jours < 0) ? 'danger' : (($jours <= 30) ? 'warning' : 'default');
+            $joursTxt = ($jours < 0) ? '{{expiré depuis}} ' . abs($jours) . ' {{j}}' : $jours . ' {{j restants}}';
+            echo '<div style="margin-top:4px;"><span class="label label-' . $joursClass . '">' . $joursTxt . '</span></div>';
+          }
           echo '</td>';
           echo '</tr>';
         }
