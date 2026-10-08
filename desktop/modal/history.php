@@ -6,7 +6,7 @@ $eqLogicId = init('eqLogic_id');
 $eqLogics = ($eqLogicId != '') ? array_filter([eqLogic::byId($eqLogicId)]) : eqLogic::byType('enedissge');
 $minDate = date('Y-m-d', strtotime('-36 months'));
 $maxDate = date('Y-m-d', strtotime('-1 day'));
-$defDate = date('Y-m-d', strtotime('-1 year'));
+$defDate = date('Y-m-01');
 ?>
 <style>
   #div_importHistory .hist-bar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px; }
@@ -28,9 +28,13 @@ $defDate = date('Y-m-d', strtotime('-1 year'));
     <label style="margin:0;">{{Depuis le}}</label>
     <input type="date" class="form-control input-sm" id="in_historyStart"
       value="<?php echo $defDate; ?>" min="<?php echo $minDate; ?>" max="<?php echo $maxDate; ?>">
+    <span style="opacity:.7;">{{Données}}</span>
     <label class="checkbox-inline" style="margin:0;"><input type="checkbox" class="cb_historyType" value="energie" checked> {{Energie}}</label>
     <label class="checkbox-inline" style="margin:0;"><input type="checkbox" class="cb_historyType" value="courbe"> {{Puissance (courbe)}}</label>
-    <span class="hist-spacer"></span>
+    <span style="opacity:.7;margin-left:10px;">{{Sens}}</span>
+    <label class="checkbox-inline" style="margin:0;"><input type="checkbox" class="cb_historyType" value="soutirage" checked> {{Soutirage}}</label>
+    <label class="checkbox-inline" style="margin:0;" title="{{Uniquement pour les équipements où l'injection est activée}}"><input type="checkbox" class="cb_historyType" value="injection" checked> {{Injection}}</label>
+      <span class="hist-spacer"></span>
     <span id="span_historyStatus"></span>
     <a class="btn btn-sm btn-success" id="bt_historyValidate"><i class="fas fa-download"></i> {{Importer}}</a>
   </div>
@@ -67,7 +71,8 @@ $defDate = date('Y-m-d', strtotime('-1 year'));
   </div>
 
   <div class="hist-help">
-    {{Energie : 36 mois max, 1 appel par PRM. Puissance : 24 mois max, 1 appel par tranche de 7 jours et par PRM.}}
+    {{Energie : 36 mois max, 1 appel par PRM. Puissance : 24 mois max, 1 appel par tranche de 7 jours et par PRM.}}<br>
+    {{Injection : importée uniquement pour les équipements où l'injection est activée, les autres ne sont pas concernés.}}
     <span id="span_historyEstimate"></span>
   </div>
 </div>
@@ -97,7 +102,8 @@ $defDate = date('Y-m-d', strtotime('-1 year'));
     let perPrm = 0
     if (types.includes('energie')) perPrm += 1
     if (types.includes('courbe')) perPrm += Math.ceil(Math.min(days, 730) / 7)
-    $('#span_historyEstimate').html(' — <b>≈ ' + (perPrm * nbPrm) + ' {{appel(s)}}</b>')
+    const factor = types.includes('injection') ? 2 : 1 // approximatif : soutirage + injection
+    $('#span_historyEstimate').html(' — <b>≈ ' + (perPrm * nbPrm * factor) + ' {{appel(s)}}</b>')
   }
 
   // clic sur la ligne = cocher/décocher
@@ -139,7 +145,8 @@ $defDate = date('Y-m-d', strtotime('-1 year'));
     const ids = $root.find('.cb_historyPrm:checked').map(function () { return $(this).closest('.hist-row').data('id') }).get()
     const types = $root.find('.cb_historyType:checked').map(function () { return this.value }).get()
     if (ids.length === 0) return $('#span_historyStatus').html('<span class="label label-warning">{{Aucun PRM sélectionné}}</span>')
-    if (types.length === 0) return $('#span_historyStatus').html('<span class="label label-warning">{{Aucune donnée sélectionnée}}</span>')
+    if (!types.includes('energie') && !types.includes('courbe')) return $('#span_historyStatus').html('<span class="label label-warning">{{Cocher Energie et/ou Puissance}}</span>')
+    if (!types.includes('soutirage') && !types.includes('injection')) return $('#span_historyStatus').html('<span class="label label-warning">{{Cocher Soutirage et/ou Injection}}</span>')
     const $bt = $(this).addClass('disabled')
     $root.find('.historyResult').empty()
     $('#span_historyStatus').html('<i class="fas fa-spinner fa-spin"></i> {{Import en cours...}}')
@@ -159,6 +166,8 @@ $defDate = date('Y-m-d', strtotime('-1 year'));
           let html = ''
           if (res.energie !== undefined) html += '<span class="label label-success">' + res.energie + ' {{jours}}</span>'
           if (res.courbe !== undefined) html += '<span class="label label-success">' + res.courbe + ' {{points}}</span>'
+          if (res.energie_injection !== undefined) html += '<span class="label label-info">{{Inj.}} ' + res.energie_injection + ' {{jours}}</span>'
+          if (res.courbe_injection !== undefined) html += '<span class="label label-info">{{Inj.}} ' + res.courbe_injection + ' {{points}}</span>'
           if (res.errors && res.errors.length) html += '<span class="label label-danger" title="' + $('<span>').text(res.errors.join(' | ')).html() + '">{{Erreur}}</span>'
           $root.find('.hist-row[data-pointid="' + res.pointId + '"] .historyResult').html(html)
         })

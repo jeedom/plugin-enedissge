@@ -5,7 +5,7 @@ if (!isConnect('admin')) {
 ?>
 <div id="div_importPrm">
   <div class="alert alert-info">
-    {{Un PRM par ligne, avec le nom du site en option}} : <code>PRM</code> {{ou}} <code>PRM;Nom du site</code>.<br>
+    {{Un PRM par ligne}} : <code>PRM;Nom du site;1</code> — {{nom optionnel, mettre 1 en 3e colonne s'il y a de l'injection.}}<br>
     {{Si le nom n'est pas fourni, le numéro de PRM est utilisé comme nom d'équipement.}}<br>
     {{Les PRM déjà présents sont ignorés.}}
   </div>
@@ -15,7 +15,7 @@ if (!isConnect('admin')) {
   </div>
   <div class="form-group">
     <label>{{Ou coller la liste}}</label>
-    <textarea class="form-control" id="ta_importPrm" rows="10" placeholder="25852123457945;Bureau&#10;24380123450106"></textarea>
+    <textarea class="form-control" id="ta_importPrm" rows="10" placeholder="25852123457945;Bureau&#10;24380123450106&#10;24380123450106;Atelier;1"></textarea>
   </div>
   <a class="btn btn-success" id="bt_importPrmValidate"><i class="fas fa-check"></i> {{Importer}}</a>
   <div id="div_importPrmResult" style="margin-top:10px;"></div>

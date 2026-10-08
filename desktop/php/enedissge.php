@@ -149,6 +149,14 @@ $eqLogics = eqLogic::byType($plugin->getId());
 									<input type="text" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="pointId" maxlength="14" placeholder="{{14 chiffres}}">
 								</div>
 							</div>
+							<div class="form-group">
+								<label class="col-sm-4 control-label">{{Injection}}
+									<sup><i class="fas fa-question-circle tooltips" title="{{Récupérer aussi l'énergie et la courbe injectées (site avec production)}}"></i></sup>
+								</label>
+								<div class="col-sm-6">
+									<label class="checkbox-inline"><input type="checkbox" class="eqLogicAttr" data-l1key="configuration" data-l2key="injection">{{Activer}}</label>
+								</div>
+							</div>
 						</div>
 					</fieldset>
 				</form>

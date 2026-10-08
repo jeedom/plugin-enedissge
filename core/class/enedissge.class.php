@@ -58,6 +58,7 @@ class enedissge extends eqLogic {
           $name = $col;
         }
       }
+      $injection = (isset($cols[2]) && $cols[2] === '1') ? 1 : 0; // 3e colonne : 1 = injection
       if ($pointId === '') {
         if (!preg_match('/^(prm|pdl|point)/i', $line)) $result['invalid'][] = $line; // ignore la ligne d'en-tête
         continue;
@@ -71,6 +72,7 @@ class enedissge extends eqLogic {
       $eqLogic->setLogicalId($pointId);
       $eqLogic->setName($name !== '' ? $name : $pointId);
       $eqLogic->setConfiguration('pointId', $pointId);
+      $eqLogic->setConfiguration('injection', $injection);
       $eqLogic->setIsEnable(1);
       $eqLogic->setIsVisible(1);
       $eqLogic->_skipInfos = true; // pas d'appel Enedis à l'import (quota), le cron hebdo s'en charge
@@ -109,6 +111,10 @@ class enedissge extends eqLogic {
   public function postSave() {
     $this->createInfoCmd('energie', __('Energie', __FILE__), 'numeric', 'Wh', 1, 1);
     $this->createInfoCmd('puissance', __('Puissance', __FILE__), 'numeric', 'W', 2, 1);
+    if ($this->getConfiguration('injection', 0) == 1) {
+      $this->createInfoCmd('energie_injection', __('Energie injectée', __FILE__), 'numeric', 'Wh', 3, 1);
+      $this->createInfoCmd('puissance_injection', __('Puissance injectée', __FILE__), 'numeric', 'W', 4, 1);
+    }
     $order = 10;
     foreach (self::INFOS as $logicalId => $info) {
       $this->createInfoCmd($logicalId, __($info[0], __FILE__), $info[2], $info[3], $order++, 0);
@@ -214,37 +220,53 @@ class enedissge extends eqLogic {
     }
   }
 
-  /** Appelé par le cron : énergie quotidienne + courbe de charge pour chaque PRM actif */
+  /** Sens à relever : soutirage toujours, injection si activée sur l'équipement */
+  public function getSensList() {
+    $list = ['SOUTIRAGE'];
+    if ($this->getConfiguration('injection', 0) == 1) $list[] = 'INJECTION';
+    return $list;
+  }
+
+  /** Commande cible selon la mesure et le sens */
+  private static function cmdFor($mesure, $sens) {
+    return ($sens == 'INJECTION') ? $mesure . '_injection' : $mesure;
+  }
+
+  /** Appelé par le cron : énergie quotidienne + courbe de charge, pour chaque PRM actif et chaque sens */
   public static function dailyPull() {
     foreach (eqLogic::byType(__CLASS__, true) as $eqLogic) {
       if ($eqLogic->getConfiguration('pointId') == '') continue;
-      try {
-        $eqLogic->pullConso();
-      } catch (Exception $e) {
-        log::add(__CLASS__, 'error', $eqLogic->getHumanName() . ' [énergie] : ' . $e->getMessage());
+      foreach ($eqLogic->getSensList() as $sens) {
+        try {
+          $eqLogic->pullConso(3, $sens);
+        } catch (Exception $e) {
+          log::add(__CLASS__, 'error', $eqLogic->getHumanName() . ' [énergie ' . $sens . '] : ' . $e->getMessage());
+        }
+        sleep(1); // limite SGE : 1 appel/s par webservice
+        try {
+          $eqLogic->pullCourbe(date('Y-m-d', strtotime('-3 days')), date('Y-m-d'), $sens);
+        } catch (Exception $e) {
+          log::add(__CLASS__, 'error', $eqLogic->getHumanName() . ' [courbe ' . $sens . '] : ' . $e->getMessage());
+        }
+        sleep(1);
       }
-      sleep(1); // limite SGE : 1 appel/s par webservice
-      try {
-        $eqLogic->pullCourbe(date('Y-m-d', strtotime('-3 days')), date('Y-m-d'));
-      } catch (Exception $e) {
-        log::add(__CLASS__, 'error', $eqLogic->getHumanName() . ' [courbe] : ' . $e->getMessage());
-      }
-      sleep(1);
     }
   }
 
-  /** Relevé quotidien : énergies des 3 derniers jours (rattrape une publication Enedis en retard) */
-  public function pullConso($days = 3) {
-    return $this->pullEnergie(date('Y-m-d', strtotime('-' . $days . ' days')), date('Y-m-d'));
+  /** Relevé quotidien : énergies des derniers jours (rattrape une publication Enedis en retard) */
+  public function pullConso($days = 3, $sens = 'SOUTIRAGE') {
+    return $this->pullEnergie(date('Y-m-d', strtotime('-' . $days . ' days')), date('Y-m-d'), $sens);
   }
 
   /**
    * Récupère les énergies quotidiennes entre deux dates et les historise à leur date Enedis.
+   * SOUTIRAGE -> commande "energie", INJECTION -> "energie_injection".
    * Une valeur déjà présente est simplement réécrite. Retourne le nombre de valeurs.
    */
-  public function pullEnergie($dateDebut, $dateFin) {
+  public function pullEnergie($dateDebut, $dateFin, $sens = 'SOUTIRAGE') {
     $pointId = $this->getConfiguration('pointId');
-    $res = self::consulterMesuresDetaillees($pointId, 'ENERGIE', 'EA', $dateDebut, $dateFin);
+    $cmd = self::cmdFor('energie', $sens);
+    $res = self::consulterMesuresDetaillees($pointId, 'ENERGIE', 'EA', $dateDebut, $dateFin, $sens);
     $grandeurs = $res['data']['grandeur'] ?? [];
     if (isset($grandeurs['points'])) $grandeurs = [$grandeurs]; // une seule grandeur renvoyée en objet
     $points = $grandeurs[0]['points'] ?? [];
@@ -252,10 +274,10 @@ class enedissge extends eqLogic {
     $count = 0;
     foreach ($points as $point) {
       if (!isset($point['v'], $point['d'])) continue;
-      $this->checkAndUpdateCmd('energie', $point['v'], $point['d'] . ' 00:00:00');
+      $this->checkAndUpdateCmd($cmd, $point['v'], $point['d'] . ' 00:00:00');
       $count++;
     }
-    log::add(__CLASS__, 'debug', $this->getHumanName() . ' : ' . $count . ' valeur(s) d\'énergie du ' . $dateDebut . ' au ' . $dateFin);
+    log::add(__CLASS__, 'debug', $this->getHumanName() . ' : ' . $count . ' valeur(s) d\'énergie ' . $sens . ' du ' . $dateDebut . ' au ' . $dateFin);
     return $count;
   }
 
@@ -270,12 +292,14 @@ class enedissge extends eqLogic {
   }
 
   /**
-   * Courbe de charge (puissance active, soutirage) entre deux dates, historisée dans la commande "puissance".
+   * Courbe de charge (puissance active) entre deux dates.
+   * SOUTIRAGE -> commande "puissance", INJECTION -> "puissance_injection".
    * Enedis limite à 7 jours par appel : la période est découpée en tranches.
    * Pas de 30 min en C5, 5 ou 10 min en C1-C4. Retourne le nombre de points.
    */
-  public function pullCourbe($dateDebut, $dateFin) {
+  public function pullCourbe($dateDebut, $dateFin, $sens = 'SOUTIRAGE') {
     $pointId = $this->getConfiguration('pointId');
+    $cmd = self::cmdFor('puissance', $sens);
     $corrected = $this->useCorrectedCurve();
     $start = strtotime($dateDebut);
     $end = strtotime($dateFin);
@@ -283,7 +307,7 @@ class enedissge extends eqLogic {
     while ($start < $end) {
       $chunkEnd = min(strtotime('+7 days', $start), $end);
       try {
-        $res = self::consulterMesuresDetaillees($pointId, 'COURBE', 'PA', date('Y-m-d', $start), date('Y-m-d', $chunkEnd), 'SOUTIRAGE', 'ACCORD_CLIENT', null, $corrected);
+        $res = self::consulterMesuresDetaillees($pointId, 'COURBE', 'PA', date('Y-m-d', $start), date('Y-m-d', $chunkEnd), $sens, 'ACCORD_CLIENT', null, $corrected);
         $grandeurs = $res['data']['grandeur'] ?? [];
         if (isset($grandeurs['points'])) $grandeurs = [$grandeurs];
         $points = $grandeurs[0]['points'] ?? [];
@@ -292,7 +316,7 @@ class enedissge extends eqLogic {
         usort($points, function ($a, $b) { return strcmp($a['d'] ?? '', $b['d'] ?? ''); });
         foreach ($points as $point) {
           if (!isset($point['v'], $point['d'])) continue;
-          $this->checkAndUpdateCmd('puissance', $point['v'], $point['d']);
+          $this->checkAndUpdateCmd($cmd, $point['v'], $point['d']);
           $count++;
         }
       } catch (Exception $e) {
@@ -303,7 +327,7 @@ class enedissge extends eqLogic {
       $start = $chunkEnd;
       if ($start < $end) sleep(1); // limite SGE : 1 appel/s par webservice
     }
-    log::add(__CLASS__, 'debug', $this->getHumanName() . ' : ' . $count . ' point(s) de courbe ' . ($corrected ? 'corrigée' : 'brute') . ' du ' . $dateDebut . ' au ' . $dateFin);
+    log::add(__CLASS__, 'debug', $this->getHumanName() . ' : ' . $count . ' point(s) de courbe ' . $sens . ' ' . ($corrected ? 'corrigée' : 'brute') . ' du ' . $dateDebut . ' au ' . $dateFin);
     return $count;
   }
 
@@ -312,6 +336,8 @@ class enedissge extends eqLogic {
    * $types : 'energie' (36 mois max) et/ou 'courbe' (24 mois max, tranches de 7 jours).
    */
   public static function importHistory(array $eqLogicIds, $dateDebut, array $types = ['energie']) {
+    $withInjection = in_array('injection', $types);
+    $withSoutirage = in_array('soutirage', $types);
     $types = array_values(array_intersect($types, ['energie', 'courbe']));
     if (empty($types)) throw new Exception(__('Aucun type de donnée sélectionné', __FILE__));
     $start = strtotime($dateDebut);
@@ -331,23 +357,28 @@ class enedissge extends eqLogic {
         $results[] = ['ok' => false, 'errors' => [__('PRM non renseigné', __FILE__)]] + $line;
         continue;
       }
-      if (in_array('energie', $types)) {
-        try {
-          $line['energie'] = $eqLogic->pullEnergie($startEnergie, $dateFin);
-        } catch (Exception $e) {
-          $line['ok'] = false;
-          $line['errors'][] = __('Energie', __FILE__) . ' : ' . $e->getMessage();
+      foreach ($eqLogic->getSensList() as $sens) {
+        if ($sens == 'INJECTION' && !$withInjection) continue;
+        if ($sens == 'SOUTIRAGE' && !$withSoutirage) continue;
+        $suffix = ($sens == 'INJECTION') ? '_injection' : '';
+        if (in_array('energie', $types)) {
+          try {
+            $line['energie' . $suffix] = $eqLogic->pullEnergie($startEnergie, $dateFin, $sens);
+          } catch (Exception $e) {
+            $line['ok'] = false;
+            $line['errors'][] = __('Energie', __FILE__) . ' ' . $sens . ' : ' . $e->getMessage();
+          }
+          sleep(1); // limite SGE : 1 appel/s par webservice
         }
-        sleep(1); // limite SGE : 1 appel/s par webservice
-      }
-      if (in_array('courbe', $types)) {
-        try {
-          $line['courbe'] = $eqLogic->pullCourbe($startCourbe, $dateFin);
-        } catch (Exception $e) {
-          $line['ok'] = false;
-          $line['errors'][] = __('Courbe', __FILE__) . ' : ' . $e->getMessage();
+        if (in_array('courbe', $types)) {
+          try {
+            $line['courbe' . $suffix] = $eqLogic->pullCourbe($startCourbe, $dateFin, $sens);
+          } catch (Exception $e) {
+            $line['ok'] = false;
+            $line['errors'][] = __('Courbe', __FILE__) . ' ' . $sens . ' : ' . $e->getMessage();
+          }
+          sleep(1);
         }
-        sleep(1);
       }
       $results[] = $line;
     }
