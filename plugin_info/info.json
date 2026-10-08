@@ -13,6 +13,7 @@
         "max": 12.99
     },
     "category": "energy",
+    "display": "panel",
     "hasDependency": false,
     "hasOwnDeamon": false,
     "changelog_beta": "https://doc.jeedom.com/plugins/programming/enedissge/beta/#language#/changelog",
