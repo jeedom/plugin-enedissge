@@ -3,18 +3,18 @@ require_once __DIR__ . '/../../../../core/php/core.inc.php';
 
 class enedissge extends eqLogic {
 
-  /** Infos techniques et contractuelles (service technical) : logicalId => [nom, chemin dans data.point, sous-type, unité] */
+  /** Infos techniques et contractuelles (service technical) : logicalId => [nom, chemin dans data.point, sous-type, unité, historisé] */
   const INFOS = [
-    'adresse'            => ['Adresse', 'donneesGenerales.adresseInstallation.numeroEtNomVoie', 'string', ''],
-    'code_postal'        => ['Code postal', 'donneesGenerales.adresseInstallation.codePostal', 'string', ''],
-    'commune'            => ['Commune', 'donneesGenerales.adresseInstallation.commune.libelle', 'string', ''],
-    'etat_contrat'       => ['Etat contrat', 'donneesGenerales.etatContractuel.libelle', 'string', ''],
-    'segment'            => ['Segment', 'donneesGenerales.segment.libelle', 'string', ''],
-    'type_compteur'      => ['Type compteur', 'situationComptage.dispositifComptage.typeComptage.libelle', 'string', ''],
-    'heures_creuses'     => ['Heures creuses', 'situationComptage.dispositifComptage.relais.plageHeuresCreuses', 'string', ''],
-    'tarif_acheminement' => ['Tarif acheminement', 'situationContractuelle.structureTarifaire.formuleTarifaireAcheminement.libelle', 'string', ''],
-    'puissance_souscrite'=> ['Puissance souscrite', 'situationContractuelle.structureTarifaire.puissanceSouscriteMax.valeur', 'numeric', 'kVA'],
-    'puissance_raccordement' => ['Puissance raccordement', 'situationAlimentation.alimentationPrincipale.puissanceRaccordementSoutirage.valeur', 'numeric', 'kVA'],
+    'adresse'            => ['Adresse', 'donneesGenerales.adresseInstallation.numeroEtNomVoie', 'string', '', 0],
+    'code_postal'        => ['Code postal', 'donneesGenerales.adresseInstallation.codePostal', 'string', '', 0],
+    'commune'            => ['Commune', 'donneesGenerales.adresseInstallation.commune.libelle', 'string', '', 0],
+    'etat_contrat'       => ['Etat contrat', 'donneesGenerales.etatContractuel.libelle', 'string', '', 0],
+    'segment'            => ['Segment', 'donneesGenerales.segment.libelle', 'string', '', 0],
+    'type_compteur'      => ['Type compteur', 'situationComptage.dispositifComptage.typeComptage.libelle', 'string', '', 0],
+    'heures_creuses'     => ['Heures creuses', 'situationComptage.dispositifComptage.relais.plageHeuresCreuses', 'string', '', 0],
+    'tarif_acheminement' => ['Tarif acheminement', 'situationContractuelle.structureTarifaire.formuleTarifaireAcheminement.libelle', 'string', '', 0],
+    'puissance_souscrite'=> ['Puissance souscrite', 'situationContractuelle.structureTarifaire.puissanceSouscriteMax.valeur', 'numeric', 'kVA', 1],
+    'puissance_raccordement' => ['Puissance raccordement', 'situationAlimentation.alimentationPrincipale.puissanceRaccordementSoutirage.valeur', 'numeric', 'kVA', 0],
   ];
 
   /** Positionné en preSave quand le PRM change, pour rafraîchir les infos en postSave */
@@ -58,7 +58,6 @@ class enedissge extends eqLogic {
           $name = $col;
         }
       }
-      $injection = (isset($cols[2]) && $cols[2] === '1') ? 1 : 0; // 3e colonne : 1 = injection
       if ($pointId === '') {
         if (!preg_match('/^(prm|pdl|point)/i', $line)) $result['invalid'][] = $line; // ignore la ligne d'en-tête
         continue;
@@ -72,7 +71,6 @@ class enedissge extends eqLogic {
       $eqLogic->setLogicalId($pointId);
       $eqLogic->setName($name !== '' ? $name : $pointId);
       $eqLogic->setConfiguration('pointId', $pointId);
-      $eqLogic->setConfiguration('injection', $injection);
       $eqLogic->setIsEnable(1);
       $eqLogic->setIsVisible(1);
       $eqLogic->_skipInfos = true; // pas d'appel Enedis à l'import (quota), le cron hebdo s'en charge
@@ -117,7 +115,7 @@ class enedissge extends eqLogic {
     }
     $order = 10;
     foreach (self::INFOS as $logicalId => $info) {
-      $this->createInfoCmd($logicalId, __($info[0], __FILE__), $info[2], $info[3], $order++, 0);
+      $this->createInfoCmd($logicalId, __($info[0], __FILE__), $info[2], $info[3], $order++, $info[4]);
     }
     // nouveau PRM ou PRM modifié : infos immédiates (hors import en masse)
     if ($this->_prmChanged && !$this->_skipInfos && $this->getConfiguration('pointId') != '') {
@@ -336,8 +334,6 @@ class enedissge extends eqLogic {
    * $types : 'energie' (36 mois max) et/ou 'courbe' (24 mois max, tranches de 7 jours).
    */
   public static function importHistory(array $eqLogicIds, $dateDebut, array $types = ['energie']) {
-    $withInjection = in_array('injection', $types);
-    $withSoutirage = in_array('soutirage', $types);
     $types = array_values(array_intersect($types, ['energie', 'courbe']));
     if (empty($types)) throw new Exception(__('Aucun type de donnée sélectionné', __FILE__));
     $start = strtotime($dateDebut);
@@ -358,8 +354,6 @@ class enedissge extends eqLogic {
         continue;
       }
       foreach ($eqLogic->getSensList() as $sens) {
-        if ($sens == 'INJECTION' && !$withInjection) continue;
-        if ($sens == 'SOUTIRAGE' && !$withSoutirage) continue;
         $suffix = ($sens == 'INJECTION') ? '_injection' : '';
         if (in_array('energie', $types)) {
           try {
@@ -383,6 +377,51 @@ class enedissge extends eqLogic {
       $results[] = $line;
     }
     return ['dateDebut' => date('Y-m-d', $start), 'results' => $results];
+  }
+
+  /* ================= Import historique en tâche de fond ================= */
+
+  const IMPORT_CACHE = 'enedissge::importHistory';
+
+  /** Lance l'import en arrière-plan (évite le timeout 504 du serveur web) */
+  public static function startImportHistory(array $eqLogicIds, $dateDebut, array $types) {
+    $status = cache::byKey(self::IMPORT_CACHE)->getValue([]);
+    if (($status['state'] ?? '') == 'running') {
+      throw new Exception(__('Un import est déjà en cours', __FILE__));
+    }
+    cache::set(self::IMPORT_CACHE, ['state' => 'running', 'total' => count($eqLogicIds), 'results' => [], 'dateDebut' => $dateDebut]);
+    $cron = new cron();
+    $cron->setClass(__CLASS__);
+    $cron->setFunction('runImportHistory');
+    $cron->setOption(['ids' => array_values($eqLogicIds), 'dateDebut' => $dateDebut, 'types' => $types]);
+    $cron->setOnce(1);
+    $cron->setSchedule(cron::convertDateToCron(strtotime('+1 minute')));
+    $cron->setTimeout(1440);
+    $cron->save();
+    $cron->run(); // exécution immédiate en arrière-plan
+  }
+
+  /** Exécuté par le cron one-shot : un PRM après l'autre, avancement dans le cache */
+  public static function runImportHistory($_options) {
+    $status = ['state' => 'running', 'total' => count($_options['ids']), 'results' => [], 'dateDebut' => $_options['dateDebut']];
+    try {
+      foreach ($_options['ids'] as $id) {
+        $res = self::importHistory([$id], $_options['dateDebut'], $_options['types']);
+        $status['dateDebut'] = $res['dateDebut'];
+        $status['results'] = array_merge($status['results'], $res['results']);
+        cache::set(self::IMPORT_CACHE, $status);
+      }
+      $status['state'] = 'done';
+    } catch (Exception $e) {
+      $status['state'] = 'error';
+      $status['error'] = $e->getMessage();
+      log::add(__CLASS__, 'error', 'Import historique : ' . $e->getMessage());
+    }
+    cache::set(self::IMPORT_CACHE, $status);
+  }
+
+  public static function getImportHistoryStatus() {
+    return cache::byKey(self::IMPORT_CACHE)->getValue(['state' => 'idle']);
   }
 
   /* ================= Appel proxy cloud ================= */

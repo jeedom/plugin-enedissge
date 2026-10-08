@@ -141,7 +141,49 @@ $defDate = date('Y-m-01');
   $root.find('.cb_historyType').on('change', estimate)
   $('#in_historyStart').on('change', estimate)
 
+  // affiche les résultats reçus (au fil de l'eau)
+  function renderResults(results) {
+    results.forEach(function (res) {
+      let html = ''
+      if (res.energie !== undefined) html += '<span class="label label-success">' + res.energie + ' {{jours}}</span>'
+      if (res.courbe !== undefined) html += '<span class="label label-success">' + res.courbe + ' {{points}}</span>'
+      if (res.energie_injection !== undefined) html += '<span class="label label-info">{{Inj.}} ' + res.energie_injection + ' {{jours}}</span>'
+      if (res.courbe_injection !== undefined) html += '<span class="label label-info">{{Inj.}} ' + res.courbe_injection + ' {{points}}</span>'
+      if (res.errors && res.errors.length) html += '<span class="label label-danger" title="' + $('<span>').text(res.errors.join(' | ')).html() + '">{{Erreur}}</span>'
+      $root.find('.hist-row[data-pointid="' + res.pointId + '"] .historyResult').html(html)
+    })
+  }
+
+  // suivi de l'import lancé en tâche de fond
+  function poll() {
+    $.ajax({
+      type: 'POST',
+      url: 'plugins/enedissge/core/ajax/enedissge.ajax.php',
+      data: { action: 'importHistoryStatus' },
+      dataType: 'json',
+      success: function (r) {
+        if (r.state != 'ok') return
+        const st = r.result || {}
+        const results = st.results || []
+        renderResults(results)
+        if (st.state == 'running') {
+          $('#bt_historyValidate').addClass('disabled')
+          $('#span_historyStatus').html('<i class="fas fa-spinner fa-spin"></i> {{Import en cours...}} ' + results.length + '/' + (st.total || '?'))
+          if ($('#div_importHistory').length) setTimeout(poll, 3000) // arrêt si la modale est fermée
+          return
+        }
+        $('#bt_historyValidate').removeClass('disabled')
+        if (st.state == 'error') return $('#span_historyStatus').html('<span class="label label-danger">' + $('<span>').text(st.error || '').html() + '</span>')
+        if (st.state == 'done') {
+          const ok = results.filter(function (x) { return x.ok }).length
+          $('#span_historyStatus').html('<span class="label label-' + (ok == results.length ? 'success' : 'warning') + '">' + ok + '/' + results.length + ' {{importé(s)}}</span>')
+        }
+      }
+    })
+  }
+
   $('#bt_historyValidate').on('click', function () {
+    if ($(this).hasClass('disabled')) return
     const ids = $root.find('.cb_historyPrm:checked').map(function () { return $(this).closest('.hist-row').data('id') }).get()
     const types = $root.find('.cb_historyType:checked').map(function () { return this.value }).get()
     if (ids.length === 0) return $('#span_historyStatus').html('<span class="label label-warning">{{Aucun PRM sélectionné}}</span>')
@@ -149,34 +191,25 @@ $defDate = date('Y-m-01');
     if (!types.includes('soutirage') && !types.includes('injection')) return $('#span_historyStatus').html('<span class="label label-warning">{{Cocher Soutirage et/ou Injection}}</span>')
     const $bt = $(this).addClass('disabled')
     $root.find('.historyResult').empty()
-    $('#span_historyStatus').html('<i class="fas fa-spinner fa-spin"></i> {{Import en cours...}}')
+    $('#span_historyStatus').html('<i class="fas fa-spinner fa-spin"></i> {{Lancement...}}')
     $.ajax({
       type: 'POST',
       url: 'plugins/enedissge/core/ajax/enedissge.ajax.php',
       data: { action: 'importHistory', ids: JSON.stringify(ids), types: JSON.stringify(types), dateDebut: $('#in_historyStart').val() },
       dataType: 'json',
-      timeout: 0,
-      complete: function () { $bt.removeClass('disabled') },
-      error: function (r) { $('#span_historyStatus').html('<span class="label label-danger">{{Erreur}} ' + r.status + '</span>') },
+      error: function (r) { $bt.removeClass('disabled'); $('#span_historyStatus').html('<span class="label label-danger">{{Erreur}} ' + r.status + '</span>') },
       success: function (r) {
-        if (r.state != 'ok') return $('#span_historyStatus').html('<span class="label label-danger">' + r.result + '</span>')
-        let ok = 0
-        r.result.results.forEach(function (res) {
-          if (res.ok) ok++
-          let html = ''
-          if (res.energie !== undefined) html += '<span class="label label-success">' + res.energie + ' {{jours}}</span>'
-          if (res.courbe !== undefined) html += '<span class="label label-success">' + res.courbe + ' {{points}}</span>'
-          if (res.energie_injection !== undefined) html += '<span class="label label-info">{{Inj.}} ' + res.energie_injection + ' {{jours}}</span>'
-          if (res.courbe_injection !== undefined) html += '<span class="label label-info">{{Inj.}} ' + res.courbe_injection + ' {{points}}</span>'
-          if (res.errors && res.errors.length) html += '<span class="label label-danger" title="' + $('<span>').text(res.errors.join(' | ')).html() + '">{{Erreur}}</span>'
-          $root.find('.hist-row[data-pointid="' + res.pointId + '"] .historyResult').html(html)
-        })
-        $('#span_historyStatus').html('<span class="label label-' + (ok == r.result.results.length ? 'success' : 'warning') + '">' + ok + '/' + r.result.results.length + ' {{importé(s)}}</span>')
+        if (r.state != 'ok') {
+          $bt.removeClass('disabled')
+          return $('#span_historyStatus').html('<span class="label label-danger">' + r.result + '</span>')
+        }
+        setTimeout(poll, 2000)
       }
     })
   })
 
   syncAll()
   estimate()
+  poll() // à l'ouverture : reprend le suivi si un import tourne déjà
 })()
 </script>
