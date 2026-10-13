@@ -196,8 +196,7 @@ class enedissge extends eqLogic {
    */
   public static function getMandats() {
     $mandats = [];
-    $liste = (array) config::byKey('market::enedis_prm', 'core', array());
-    foreach ($liste as $item) {
+    foreach ((array) config::byKey('market::enedis_prm', 'core', array()) as $item) {
       $parts = explode(':', trim((string) $item));
       $pointId = preg_replace('/\D/', '', $parts[0]);
       if (strlen($pointId) != 14) continue;
@@ -298,23 +297,31 @@ class enedissge extends eqLogic {
   }
 
   /** Appelé par le cron : énergie quotidienne + courbe de charge, pour chaque PRM actif et chaque sens */
+  /** Appelé par le cron : énergie quotidienne + courbe de charge, selon les infos à transmettre de chaque PRM */
   public static function dailyPull() {
     self::syncMandats();
     foreach (eqLogic::byType(__CLASS__, true) as $eqLogic) {
       if ($eqLogic->getConfiguration('pointId') == '') continue;
+      // non configuré = coché par défaut
+      $withEnergie = ($eqLogic->getConfiguration('dataEnergie', 1) == 1);
+      $withPuissance = ($eqLogic->getConfiguration('dataPuissance', 1) == 1);
       foreach ($eqLogic->getSensList() as $sens) {
-        try {
-          $eqLogic->pullConso(3, $sens);
-        } catch (Exception $e) {
-          log::add(__CLASS__, 'error', $eqLogic->getHumanName() . ' [énergie ' . $sens . '] : ' . $e->getMessage());
+        if ($withEnergie) {
+          try {
+            $eqLogic->pullConso(3, $sens);
+          } catch (Exception $e) {
+            log::add(__CLASS__, 'error', $eqLogic->getHumanName() . ' [énergie ' . $sens . '] : ' . $e->getMessage());
+          }
+          sleep(1); // limite SGE : 1 appel/s par webservice
         }
-        sleep(1); // limite SGE : 1 appel/s par webservice
-        try {
-          $eqLogic->pullCourbe(date('Y-m-d', strtotime('-3 days')), date('Y-m-d'), $sens);
-        } catch (Exception $e) {
-          log::add(__CLASS__, 'error', $eqLogic->getHumanName() . ' [courbe ' . $sens . '] : ' . $e->getMessage());
+        if ($withPuissance) {
+          try {
+            $eqLogic->pullCourbe(date('Y-m-d', strtotime('-3 days')), date('Y-m-d'), $sens);
+          } catch (Exception $e) {
+            log::add(__CLASS__, 'error', $eqLogic->getHumanName() . ' [courbe ' . $sens . '] : ' . $e->getMessage());
+          }
+          sleep(1);
         }
-        sleep(1);
       }
     }
   }
@@ -372,6 +379,7 @@ class enedissge extends eqLogic {
     $start = strtotime($dateDebut);
     $end = strtotime($dateFin);
     $count = 0;
+    $failed = [];
     while ($start < $end) {
       $chunkEnd = min(strtotime('+7 days', $start), $end);
       try {
@@ -388,14 +396,22 @@ class enedissge extends eqLogic {
           $count++;
         }
       } catch (Exception $e) {
-        // tranche sans données : on passe à la suivante
-        if (strpos($e->getMessage(), 'SGT4G3') === false) throw $e;
-        log::add(__CLASS__, 'debug', $this->getHumanName() . ' : pas de courbe du ' . date('Y-m-d', $start) . ' au ' . date('Y-m-d', $chunkEnd));
+        if (strpos($e->getMessage(), 'SGT4G3') !== false) {
+          // tranche sans données : normal, on passe à la suivante
+          log::add(__CLASS__, 'debug', $this->getHumanName() . ' : pas de courbe du ' . date('Y-m-d', $start) . ' au ' . date('Y-m-d', $chunkEnd));
+        } else {
+          // autre erreur : on note la tranche et on continue
+          $failed[] = date('Y-m-d', $start) . ' > ' . date('Y-m-d', $chunkEnd);
+          log::add(__CLASS__, 'error', $this->getHumanName() . ' : courbe ' . $sens . ' du ' . date('Y-m-d', $start) . ' au ' . date('Y-m-d', $chunkEnd) . ' : ' . $e->getMessage());
+        }
       }
       $start = $chunkEnd;
       if ($start < $end) sleep(1); // limite SGE : 1 appel/s par webservice
     }
     log::add(__CLASS__, 'debug', $this->getHumanName() . ' : ' . $count . ' point(s) de courbe ' . $sens . ' ' . ($corrected ? 'corrigée' : 'brute') . ' du ' . $dateDebut . ' au ' . $dateFin);
+    if (!empty($failed)) {
+      throw new Exception(count($failed) . ' tranche(s) de courbe en échec (' . implode(', ', $failed) . '), ' . $count . ' point(s) importés');
+    }
     return $count;
   }
 
@@ -497,11 +513,27 @@ class enedissge extends eqLogic {
   /* ================= Appel proxy cloud ================= */
 
   /**
-   * Appel générique du proxy /service/enedissge.
+   * Appel du proxy avec une nouvelle tentative sur erreur réseau (cURL / HTTP 0)
+   * ou erreur technique Enedis (SGT500). Les erreurs fonctionnelles remontent directement.
+   */
+  public static function callSge($service, array $payload = [], $timeout = 60) {
+    try {
+      return self::callSgeOnce($service, $payload, $timeout);
+    } catch (Exception $e) {
+      $msg = $e->getMessage();
+      if (strpos($msg, 'SGT500') === false && strpos($msg, 'cURL') === false) throw $e;
+      log::add(__CLASS__, 'warning', '[' . $service . '] ' . $msg . ' - nouvelle tentative dans 5 s');
+      sleep(5);
+      return self::callSgeOnce($service, $payload, $timeout);
+    }
+  }
+
+  /**
+   * Appel générique du proxy /service/enedissge (une seule tentative).
    * $payload = corps SGE natif (noms officiels), SANS login/contratId (injectés par le proxy).
    * Retour : ['code' => 'SGT200', 'message' => 'Succès', 'data' => [...]]
    */
-  public static function callSge($service, array $payload = [], $timeout = 60) {
+  public static function callSgeOnce($service, array $payload = [], $timeout = 60) {
     $url = config::byKey('service::cloud::url') . '/service/enedissge';
     $user = mb_strtolower(config::byKey('market::username'));
     if ($user == '') throw new Exception(__('Compte market non configuré', __FILE__));

@@ -145,6 +145,14 @@ function printEqLogic(_eqLogic) {
   } else {
     $('#div_noMandat').hide()
   }
+  // Infos à transmettre : cochées par défaut tant qu'elles n'ont jamais été enregistrées
+  const conf = _eqLogic.configuration || {}
+  if (conf.dataEnergie === undefined || conf.dataEnergie === '') {
+    $('.eqLogicAttr[data-l1key=configuration][data-l2key=dataEnergie]').prop('checked', true)
+  }
+  if (conf.dataPuissance === undefined || conf.dataPuissance === '') {
+    $('.eqLogicAttr[data-l1key=configuration][data-l2key=dataPuissance]').prop('checked', true)
+  }
 }
 
 $('#bt_eqRefreshInfos').off('click').on('click', function () {

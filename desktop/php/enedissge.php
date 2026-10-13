@@ -174,6 +174,15 @@ sendVarToJS('enedissgeNoMandat', $noMandat);
 									<label class="checkbox-inline"><input type="checkbox" class="eqLogicAttr" data-l1key="configuration" data-l2key="injection">{{Activer}}</label>
 								</div>
 							</div>
+							<div class="form-group">
+								<label class="col-sm-4 control-label">{{Infos à transmettre}}
+									<sup><i class="fas fa-question-circle tooltips" title="{{Données récupérées chaque nuit par le relevé automatique}}"></i></sup>
+								</label>
+								<div class="col-sm-6">
+									<label class="checkbox-inline"><input type="checkbox" class="eqLogicAttr" data-l1key="configuration" data-l2key="dataEnergie">{{Energie}}</label>
+									<label class="checkbox-inline"><input type="checkbox" class="eqLogicAttr" data-l1key="configuration" data-l2key="dataPuissance">{{Puissance}}</label>
+								</div>
+							</div>
 						</div>
 					</fieldset>
 				</form>
