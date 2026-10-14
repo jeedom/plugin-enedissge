@@ -15,7 +15,7 @@ try {
     $ids = json_decode(init('ids'), true);
     if (!is_array($ids) || empty($ids)) throw new Exception(__('Aucun PRM sélectionné', __FILE__));
     $types = json_decode(init('types', '["energie"]'), true);
-    enedissge::startImportHistory($ids, init('dateDebut'), is_array($types) ? $types : ['energie']);
+    enedissge::startImportHistory($ids, init('dateDebut'), is_array($types) ? $types : ['energie'], init('dateFin'));
     ajax::success();
   }
 

@@ -419,16 +419,24 @@ class enedissge extends eqLogic {
    * Import d'historique pour une liste d'équipements, de $dateDebut à aujourd'hui.
    * $types : 'energie' (36 mois max) et/ou 'courbe' (24 mois max, tranches de 7 jours).
    */
-  public static function importHistory(array $eqLogicIds, $dateDebut, array $types = ['energie']) {
+  public static function importHistory(array $eqLogicIds, $dateDebut, array $types = ['energie'], $dateFin = null) {
+    // sens demandés dans la modale (si aucun n'est précisé : les deux)
+    $withSoutirage = in_array('soutirage', $types) || !in_array('injection', $types);
+    $withInjection = in_array('injection', $types) || !in_array('soutirage', $types);
     $types = array_values(array_intersect($types, ['energie', 'courbe']));
     if (empty($types)) throw new Exception(__('Aucun type de donnée sélectionné', __FILE__));
     $start = strtotime($dateDebut);
     if ($start === false) throw new Exception(__('Date de début invalide', __FILE__));
+
     $today = strtotime('today');
-    if ($start >= $today) throw new Exception(__('La date de début doit être dans le passé', __FILE__));
     $startEnergie = date('Y-m-d', max($start, strtotime('-36 months', $today)));
     $startCourbe = date('Y-m-d', max($start, strtotime('-24 months', $today)));
-    $dateFin = date('Y-m-d');
+    // Enedis exclut la date de fin : on envoie le lendemain pour inclure le jour choisi
+    $end = ($dateFin != '') ? strtotime($dateFin . ' +1 day') : $today;
+    if ($end === false) throw new Exception(__('Date de fin invalide', __FILE__));
+    if ($end > $today) $end = $today;
+    if ($start >= $end) throw new Exception(__('La date de début doit être antérieure à la date de fin', __FILE__));
+    $dateFin = date('Y-m-d', $end);
 
     $results = [];
     foreach ($eqLogicIds as $id) {
@@ -440,6 +448,8 @@ class enedissge extends eqLogic {
         continue;
       }
       foreach ($eqLogic->getSensList() as $sens) {
+        if ($sens == 'SOUTIRAGE' && !$withSoutirage) continue;
+        if ($sens == 'INJECTION' && !$withInjection) continue;
         $suffix = ($sens == 'INJECTION') ? '_injection' : '';
         if (in_array('energie', $types)) {
           try {
@@ -470,7 +480,7 @@ class enedissge extends eqLogic {
   const IMPORT_CACHE = 'enedissge::importHistory';
 
   /** Lance l'import en arrière-plan (évite le timeout 504 du serveur web) */
-  public static function startImportHistory(array $eqLogicIds, $dateDebut, array $types) {
+  public static function startImportHistory(array $eqLogicIds, $dateDebut, array $types, $dateFin = null) {
     $status = cache::byKey(self::IMPORT_CACHE)->getValue([]);
     if (($status['state'] ?? '') == 'running') {
       throw new Exception(__('Un import est déjà en cours', __FILE__));
@@ -479,7 +489,7 @@ class enedissge extends eqLogic {
     $cron = new cron();
     $cron->setClass(__CLASS__);
     $cron->setFunction('runImportHistory');
-    $cron->setOption(['ids' => array_values($eqLogicIds), 'dateDebut' => $dateDebut, 'types' => $types]);
+    $cron->setOption(['ids' => array_values($eqLogicIds), 'dateDebut' => $dateDebut, 'dateFin' => $dateFin, 'types' => $types]);
     $cron->setOnce(1);
     $cron->setSchedule(cron::convertDateToCron(strtotime('+1 minute')));
     $cron->setTimeout(1440);
@@ -492,7 +502,7 @@ class enedissge extends eqLogic {
     $status = ['state' => 'running', 'total' => count($_options['ids']), 'results' => [], 'dateDebut' => $_options['dateDebut']];
     try {
       foreach ($_options['ids'] as $id) {
-        $res = self::importHistory([$id], $_options['dateDebut'], $_options['types']);
+        $res = self::importHistory([$id], $_options['dateDebut'], $_options['types'], $_options['dateFin'] ?? null);
         $status['dateDebut'] = $res['dateDebut'];
         $status['results'] = array_merge($status['results'], $res['results']);
         cache::set(self::IMPORT_CACHE, $status);
