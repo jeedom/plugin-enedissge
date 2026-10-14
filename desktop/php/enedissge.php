@@ -41,6 +41,11 @@ sendVarToJS('enedissgeNoMandat', $noMandat);
 				<br>
 				<span>{{Import historique}}</span>
 			</div>
+			<div class="cursor logoSecondary" id="bt_syncInfos">
+				<i class="fas fa-sync"></i>
+				<br>
+				<span>{{Synchroniser les infos}}</span>
+			</div>
 			<div class="cursor logoSecondary" id="bt_removeAllPrm">
 				<i class="fas fa-trash-alt" style="color:var(--al-danger-color);"></i>
 				<br>

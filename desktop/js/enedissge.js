@@ -180,3 +180,19 @@ $('#bt_eqRefreshInfos').off('click').on('click', function () {
     }
   })
 })
+
+$('#bt_syncInfos').off('click').on('click', function () {
+  $.ajax({
+    type: 'POST',
+    url: 'plugins/enedissge/core/ajax/enedissge.ajax.php',
+    data: { action: 'syncInfos' },
+    dataType: 'json',
+    success: function (r) {
+      const msg = (r.state == 'ok') ? '{{Synchronisation lancée en arrière-plan (quelques minutes), voir le log enedissge}}' : r.result
+      const level = (r.state == 'ok') ? 'success' : 'danger'
+      return (window.jeedomUtils && jeedomUtils.showAlert)
+        ? jeedomUtils.showAlert({ message: msg, level: level })
+        : $.fn.showAlert({ message: msg, level: level })
+    }
+  })
+})

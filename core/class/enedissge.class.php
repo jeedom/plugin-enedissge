@@ -188,6 +188,18 @@ class enedissge extends eqLogic {
     }
   }
 
+  /** Lance la synchro des infos de tous les PRM en arrière-plan */
+  public static function startSyncInfos() {
+    $cron = new cron();
+    $cron->setClass(__CLASS__);
+    $cron->setFunction('weeklyInfos');
+    $cron->setOnce(1);
+    $cron->setSchedule(cron::convertDateToCron(strtotime('+1 minute')));
+    $cron->setTimeout(120);
+    $cron->save();
+    $cron->run();
+  }
+
   /* ================= Mandats (liste PRM du compte market) ================= */
 
   /**
@@ -258,8 +270,7 @@ class enedissge extends eqLogic {
    */
   public static function setupCron() {
     $crons = [
-      'dailyPull' => rand(0, 59) . ' ' . rand(1, 5) . ' * * *',
-      'weeklyInfos' => rand(0, 59) . ' ' . rand(1, 5) . ' * * ' . rand(0, 6),
+      'dailyPull' => rand(0, 59) . ' ' . rand(1, 5) . ' * * *'
     ];
     foreach ($crons as $function => $schedule) {
       $cron = cron::byClassAndFunction(__CLASS__, $function);

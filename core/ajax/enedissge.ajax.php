@@ -45,6 +45,11 @@ try {
     ajax::success();
   }
 
+  if (init('action') == 'syncInfos') {
+    enedissge::startSyncInfos();
+    ajax::success();
+  }
+
   throw new Exception(__('Aucune méthode correspondante à', __FILE__) . ' : ' . init('action'));
 } catch (Exception $e) {
   ajax::error(displayException($e), $e->getCode());
