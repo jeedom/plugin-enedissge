@@ -223,8 +223,6 @@ class enedissge extends eqLogic {
    * TEST : la date saisie sur l'équipement (mandatFinTest) prime sur le market, à retirer ensuite.
    */
   public function getMandat() {
-    $test = trim((string) $this->getConfiguration('mandatFinTest'));
-    if ($test !== '' && strtotime($test) !== false) return [true, date('Y-m-d', strtotime($test))];
     $mandats = self::getMandats();
     $pointId = $this->getConfiguration('pointId');
     if (array_key_exists($pointId, $mandats)) return [true, $mandats[$pointId]];
