@@ -165,7 +165,6 @@ class enedissge extends eqLogic {
 
   /** Appel technical et mise à jour des commandes infos */
   public function refreshInfos() {
-    $this->assertMandat();
     $res = self::consulterDonneesTechniques($this->getConfiguration('pointId'));
     $point = $res['data']['point'] ?? [];
     foreach (self::INFOS as $logicalId => $info) {
@@ -227,18 +226,6 @@ class enedissge extends eqLogic {
     $pointId = $this->getConfiguration('pointId');
     if (array_key_exists($pointId, $mandats)) return [true, $mandats[$pointId]];
     return [false, null];
-  }
-
-  /** Lève une exception si le PRM n'a pas de mandat valide */
-  public function assertMandat() {
-    list($known, $date) = $this->getMandat();
-    $pointId = $this->getConfiguration('pointId');
-    if (!$known) {
-      throw new Exception(__('Aucun mandat pour ce PRM sur le compte market', __FILE__) . ' (' . $pointId . ')');
-    }
-    if ($date !== null && $date < date('Y-m-d')) {
-      throw new Exception(__('Mandat expiré le', __FILE__) . ' ' . $date . ' (' . $pointId . ')');
-    }
   }
 
   /** Met à jour les commandes de mandat de l'équipement */
@@ -346,7 +333,6 @@ class enedissge extends eqLogic {
    * Une valeur déjà présente est simplement réécrite. Retourne le nombre de valeurs.
    */
   public function pullEnergie($dateDebut, $dateFin, $sens = 'SOUTIRAGE') {
-    $this->assertMandat();
     $pointId = $this->getConfiguration('pointId');
     $cmd = self::cmdFor('energie', $sens);
     $res = self::consulterMesuresDetaillees($pointId, 'ENERGIE', 'EA', $dateDebut, $dateFin, $sens);
@@ -381,7 +367,6 @@ class enedissge extends eqLogic {
    * Pas de 30 min en C5, 5 ou 10 min en C1-C4. Retourne le nombre de points.
    */
   public function pullCourbe($dateDebut, $dateFin, $sens = 'SOUTIRAGE') {
-    $this->assertMandat();
     $pointId = $this->getConfiguration('pointId');
     $cmd = self::cmdFor('puissance', $sens);
     $corrected = $this->useCorrectedCurve();
