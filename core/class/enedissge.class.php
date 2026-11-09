@@ -539,9 +539,26 @@ class enedissge extends eqLogic {
    */
   public static function callSgeOnce($service, array $payload = [], $timeout = 60) {
     $url = config::byKey('service::cloud::url') . '/service/enedissge';
-    $user = mb_strtolower(config::byKey('market::username'));
-    if ($user == '') throw new Exception(__('Compte market non configuré', __FILE__));
-    $auth = hash('sha512', $user . ':' . config::byKey('market::password'));
+    $cloudToken = null;
+    if (is_callable(array('repo_market', 'getCloudToken'))) {
+      try {
+        $cloudToken = repo_market::getCloudToken();
+      } catch (Exception $e) {
+        if ($e->getCode() !== 401) {
+          throw $e;
+        }
+      }
+    }
+    if ($cloudToken) {
+      if (strtolower((string) parse_url($url, PHP_URL_SCHEME)) !== 'https') {
+        throw new Exception(__('Le service Cloud doit utiliser HTTPS.', __FILE__));
+      }
+      $authHeader = 'Authorization: Bearer ' . $cloudToken;
+    } else {
+      $user = mb_strtolower(config::byKey('market::username'));
+      if ($user == '') throw new Exception(__('Compte market non configuré', __FILE__));
+      $authHeader = 'Autorization: ' . hash('sha512', $user . ':' . config::byKey('market::password'));
+    }
     $body = json_encode(['service' => $service, 'payload' => $payload], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     log::add(__CLASS__, 'debug', '[' . $service . '] >> ' . $url . ' ' . $body);
 
@@ -551,13 +568,11 @@ class enedissge extends eqLogic {
       CURLOPT_POSTFIELDS => $body,
       CURLOPT_RETURNTRANSFER => true,
       CURLOPT_TIMEOUT => $timeout,
-      CURLINFO_HEADER_OUT => true,
       CURLOPT_CONNECTTIMEOUT => 10,
-      CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Autorization: ' . $auth]
+      CURLOPT_HTTPHEADER => ['Content-Type: application/json', $authHeader]
     ]);
     $response = curl_exec($ch);
     $http = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $sent = curl_getinfo($ch, CURLINFO_HEADER_OUT);
     $err = curl_error($ch);
     curl_close($ch);
     log::add(__CLASS__, 'debug', '[' . $service . '] << HTTP ' . $http . ' ' . $response);
