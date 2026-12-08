@@ -11,9 +11,7 @@ $noMandat = [];
 foreach ($eqLogics as $eqLogic) {
 	if ($eqLogic->getConfiguration('pointId') == '') continue;
 	list($known, $date) = $eqLogic->getMandat();
-	if (!$known) {
-		$noMandat[$eqLogic->getId()] = __('Aucun mandat trouvé pour ce PRM.', __FILE__);
-	} elseif ($date !== null && $date < date('Y-m-d')) {
+	if ($known && $date !== null && $date < date('Y-m-d')) {
 		$noMandat[$eqLogic->getId()] = __('Le mandat de ce PRM a expiré le', __FILE__) . ' ' . date('d/m/Y', strtotime($date)) . '.';
 	}
 }
